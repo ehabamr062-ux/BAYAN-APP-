@@ -8,7 +8,7 @@
 
     var state = {
         isOpen: false,
-        activeTab: 'items', // 'items' | 'withdrawals' | 'photos'
+        activeTab: 'items', // 'items' | 'live' | 'reports' | 'photos'
         searchQuery: '',
         sortBy: 'alpha',
         stockFilter: 'all',
@@ -131,7 +131,8 @@
             '  </div>' +
             '  <div class="dwh-nav">' +
             '    <button type="button" id="dwh-tab-items" class="dwh-tab-btn active" onclick="window.BayanDesktopWarehouse.setTab(\'items\')">📦 الأصناف والسحب</button>' +
-            '    <button type="button" id="dwh-tab-withdrawals" class="dwh-tab-btn" onclick="window.BayanDesktopWarehouse.setTab(\'withdrawals\')">📋 سجل السحب</button>' +
+            '    <button type="button" id="dwh-tab-live" class="dwh-tab-btn" onclick="window.BayanDesktopWarehouse.setTab(\'live\')">⚡ المتابعة اللحظية</button>' +
+            '    <button type="button" id="dwh-tab-reports" class="dwh-tab-btn" onclick="window.BayanDesktopWarehouse.setTab(\'reports\')">📊 التقارير والسجل</button>' +
             '    <button type="button" id="dwh-tab-photos" class="dwh-tab-btn" onclick="window.BayanDesktopWarehouse.setTab(\'photos\')">🖼️ الصور</button>' +
             '  </div>' +
             '  <div id="dwh-body" class="dwh-body"></div>' +
@@ -184,7 +185,7 @@
     }
 
     function setTab(tab) {
-        state.activeTab = (tab === 'withdrawals' || tab === 'photos') ? tab : 'items';
+        state.activeTab = (tab === 'live' || tab === 'reports' || tab === 'photos') ? tab : 'items';
         render();
     }
 
@@ -202,7 +203,7 @@
             if (txt) txt.textContent = syncStatus.label;
         }
 
-        ['items', 'withdrawals', 'photos'].forEach(function (t) {
+        ['items', 'live', 'reports', 'photos'].forEach(function (t) {
             var btn = document.getElementById('dwh-tab-' + t);
             if (btn) btn.classList.toggle('active', state.activeTab === t);
         });
@@ -217,15 +218,25 @@
             '<div class="dwh-kpi blue"><div class="dwh-kpi-label">إجمالي الأصناف</div><div class="dwh-kpi-val">' + fmtNum(rep.totalItems) + '</div><div class="dwh-kpi-sub">إجمالي القطع: ' + fmtNum(rep.totalPieces) + '</div></div>' +
             '<div class="dwh-kpi amber" style="cursor:pointer;" onclick="window.BayanDesktopWarehouse.setFilter(\'low\')"><div class="dwh-kpi-label">خلص أو قرب يخلص</div><div class="dwh-kpi-val">' + fmtNum(rep.alertCount) + '</div><div class="dwh-kpi-sub">خلصان: ' + fmtNum(rep.outOfStockCount) + ' • قليل: ' + fmtNum(rep.lowStockCount) + '</div></div>' +
             '<div class="dwh-kpi red"><div class="dwh-kpi-label">اتسحب النهاردة</div><div class="dwh-kpi-val">' + fmtNum(rep.todayOut) + '</div><div class="dwh-kpi-sub">إجمالي السحب اليوم</div></div>' +
+            '<div class="dwh-kpi green"><div class="dwh-kpi-label">قيمة المخزن بالتكلفة</div><div class="dwh-kpi-val">' + fmtNum(rep.totalCostValue) + ' ج.م</div><div class="dwh-kpi-sub">بسعر البيع: ' + fmtNum(rep.totalSellValue) + ' ج.م</div></div>' +
             '</div>';
 
+        if (global.BayanWarehouseReports) {
+            global.BayanWarehouseReports.attach('desktop', state, render);
+        }
         body.innerHTML = summaryHtml + (state.activeTab === 'items'
             ? renderItemsTab(state.syncState)
-            : (state.activeTab === 'photos'
-                ? (global.BayanWarehousePhotos
-                    ? (initClient().ensurePhotos(), global.BayanWarehousePhotos.render('desktop', state.syncState.photos))
-                    : '<div class="dwh-card">الصور غير متاحة دلوقتي</div>')
-                : renderWithdrawalsTab(state.syncState)));
+            : (state.activeTab === 'live'
+                ? (global.BayanWarehouseReports
+                    ? global.BayanWarehouseReports.renderLive('desktop', state.syncState)
+                    : renderWithdrawalsTab(state.syncState))
+                : (state.activeTab === 'reports'
+                    ? (global.BayanWarehouseReports
+                        ? global.BayanWarehouseReports.renderReports('desktop', state.syncState)
+                        : renderWithdrawalsTab(state.syncState))
+                    : (global.BayanWarehousePhotos
+                        ? (initClient().ensurePhotos(), global.BayanWarehousePhotos.render('desktop', state.syncState.photos, { readOnly: true }))
+                        : '<div class="dwh-card">الصور غير متاحة دلوقتي</div>'))));
     }
 
     function renderItemsTab(st) {

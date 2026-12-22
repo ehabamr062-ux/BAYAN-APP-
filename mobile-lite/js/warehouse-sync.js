@@ -997,8 +997,11 @@
             return { ok: false, message: 'تعديل الأسعار الجماعي محتاج نت' };
         }
 
-        // Shared photo gallery: unrelated to items, allowed from every app.
+        // Shared photo gallery: unrelated to items. Upload/delete only from
+        // the owner admin app; mobile/desktop view photos read-only.
         async function addPhoto(input) {
+            var denied = requireAdmin('رفع الصور');
+            if (denied) return denied;
             var serial = activeSerial || currentSerial();
             if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
             var photoData = String((input && input.photoData) || '');
@@ -1026,6 +1029,8 @@
         }
 
         async function deletePhoto(photoId, actor) {
+            var denied = requireAdmin('حذف الصور');
+            if (denied) return denied;
             var serial = activeSerial || currentSerial();
             if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
             var now = new Date().toISOString();

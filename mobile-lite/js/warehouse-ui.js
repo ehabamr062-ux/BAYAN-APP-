@@ -8,7 +8,7 @@
 
     var uiState = {
         activeMainTab: 'home', // 'home' | 'warehouse'
-        activeSubTab: 'items', // 'items' | 'withdrawals' | 'photos'
+        activeSubTab: 'items', // 'items' | 'live' | 'reports' | 'photos'
         searchQuery: '',
         sortBy: 'alpha',       // 'alpha' | 'low_stock'
         stockFilter: 'all',    // 'all' | 'low' | 'out'
@@ -103,6 +103,9 @@
         if (global.BayanWarehousePhotos) {
             global.BayanWarehousePhotos.attach('mobile', syncClient, notify, renderWarehouseView);
         }
+        if (global.BayanWarehouseReports) {
+            global.BayanWarehouseReports.attach('mobile', uiState, renderWarehouseView);
+        }
         return syncClient;
     }
 
@@ -148,7 +151,7 @@
     }
 
     function setSubTab(sub) {
-        uiState.activeSubTab = (sub === 'withdrawals' || sub === 'photos') ? sub : 'items';
+        uiState.activeSubTab = (sub === 'live' || sub === 'reports' || sub === 'photos') ? sub : 'items';
         renderWarehouseView();
     }
 
@@ -172,31 +175,42 @@
             '</div>';
 
         // Compact 3-stat summary (no admin controls)
-        html += '<div class="wh-kpi-grid" style="grid-template-columns:repeat(3,1fr);gap:8px;">' +
+        html += '<div class="wh-kpi-grid" style="grid-template-columns:repeat(2,1fr);gap:8px;">' +
             '<div class="wh-kpi-card blue" style="padding:10px;"><div class="wh-kpi-label" style="font-size:11px;">الأصناف</div><div class="wh-kpi-val" style="font-size:17px;">' + fmtNum(rep.totalItems) + '</div></div>' +
             '<div class="wh-kpi-card amber" style="padding:10px;cursor:pointer;" onclick="window.BayanWarehouseUI.setStockFilter(\'low\')"><div class="wh-kpi-label" style="font-size:11px;">نواقص</div><div class="wh-kpi-val" style="font-size:17px;">' + fmtNum(rep.alertCount) + '</div></div>' +
             '<div class="wh-kpi-card red" style="padding:10px;"><div class="wh-kpi-label" style="font-size:11px;">مسحوب اليوم</div><div class="wh-kpi-val" style="font-size:17px;">' + fmtNum(rep.todayOut) + '</div></div>' +
+            '<div class="wh-kpi-card green" style="padding:10px;"><div class="wh-kpi-label" style="font-size:11px;">قيمة المخزن بالتكلفة</div><div class="wh-kpi-val" style="font-size:17px;">' + fmtNum(rep.totalCostValue) + ' ج.م</div></div>' +
             '</div>';
 
-        // 3-tab switcher (Items | Withdrawals | Photos)
-        html += '<div class="wh-subtabs" style="grid-template-columns:1fr 1fr 1fr;">' +
+        // Same tabs as owner admin, view-only (withdrawal stays in items)
+        html += '<div class="wh-subtabs" style="grid-template-columns:1fr 1fr 1fr 1fr;">' +
             '<button type="button" class="wh-subtab-btn ' + (uiState.activeSubTab === 'items' ? 'active' : '') + '" onclick="window.BayanWarehouseUI.setSubTab(\'items\')">' +
             '<i class="fa-solid fa-boxes-stacked"></i><span>الأصناف والسحب</span></button>' +
-            '<button type="button" class="wh-subtab-btn ' + (uiState.activeSubTab === 'withdrawals' ? 'active' : '') + '" onclick="window.BayanWarehouseUI.setSubTab(\'withdrawals\')">' +
-            '<i class="fa-solid fa-clock-rotate-left"></i><span>سجل السحب</span></button>' +
+            '<button type="button" class="wh-subtab-btn ' + (uiState.activeSubTab === 'live' ? 'active' : '') + '" onclick="window.BayanWarehouseUI.setSubTab(\'live\')">' +
+            '<i class="fa-solid fa-bolt"></i><span>المتابعة اللحظية</span></button>' +
+            '<button type="button" class="wh-subtab-btn ' + (uiState.activeSubTab === 'reports' ? 'active' : '') + '" onclick="window.BayanWarehouseUI.setSubTab(\'reports\')">' +
+            '<i class="fa-solid fa-chart-column"></i><span>التقارير والسجل</span></button>' +
             '<button type="button" class="wh-subtab-btn ' + (uiState.activeSubTab === 'photos' ? 'active' : '') + '" onclick="window.BayanWarehouseUI.setSubTab(\'photos\')">' +
             '<i class="fa-solid fa-images"></i><span>الصور</span></button>' +
             '</div>';
 
         if (uiState.activeSubTab === 'items') {
             html += renderItemsTab(st);
+        } else if (uiState.activeSubTab === 'live') {
+            initClient();
+            html += global.BayanWarehouseReports
+                ? global.BayanWarehouseReports.renderLive('mobile', st)
+                : renderWithdrawalsTab(st);
+        } else if (uiState.activeSubTab === 'reports') {
+            initClient();
+            html += global.BayanWarehouseReports
+                ? global.BayanWarehouseReports.renderReports('mobile', st)
+                : renderWithdrawalsTab(st);
         } else if (uiState.activeSubTab === 'photos') {
             initClient().ensurePhotos();
             html += global.BayanWarehousePhotos
-                ? global.BayanWarehousePhotos.render('mobile', st.photos)
+                ? global.BayanWarehousePhotos.render('mobile', st.photos, { readOnly: true })
                 : '<div class="wh-empty">الصور غير متاحة دلوقتي</div>';
-        } else {
-            html += renderWithdrawalsTab(st);
         }
 
         container.innerHTML = html;

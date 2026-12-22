@@ -39,21 +39,25 @@
         handlers[key] = { client: client, notify: notify, rerender: rerender };
     }
 
-    function render(key, photos) {
+    function render(key, photos, opts) {
+        var readOnly = Boolean(opts && opts.readOnly);
         var list = Array.isArray(photos) ? photos : [];
         var html = '<div class="wh-photos-wrap">' +
             '<div class="wh-photos-head">' +
             '<div class="wh-photos-title"><i class="fa-solid fa-images"></i> الصور (' + list.length + ')</div>' +
+            (readOnly ? '' :
             '<label class="wh-photos-upload-btn">' +
             '<i class="fa-solid fa-cloud-arrow-up"></i> ارفع صورة' +
             '<input type="file" accept="image/*" multiple style="display:none;" ' +
             'onchange="window.BayanWarehousePhotos.onFilesSelected(\'' + key + '\', this)">' +
-            '</label>' +
+            '</label>') +
             '</div>';
 
         if (list.length === 0) {
             html += '<div class="wh-empty"><i class="fa-solid fa-image"></i>' +
-                'لسه مفيش صور — دوس «ارفع صورة» وضيف أول صورة، وهتظهر في الموبايل والكمبيوتر ولوحة التحكم</div>';
+                (readOnly
+                    ? 'لسه مفيش صور — الصور بتترفع من لوحة تحكم صاحب المحل وتظهر هنا'
+                    : 'لسه مفيش صور — دوس «ارفع صورة» وضيف أول صورة، وهتظهر في الموبايل والكمبيوتر ولوحة التحكم') + '</div>';
         } else {
             html += '<div class="wh-photos-grid">';
             list.forEach(function (ph) {
@@ -64,9 +68,10 @@
                         : '<div class="wh-photo-missing"><i class="fa-solid fa-image"></i></div>') +
                     '<div class="wh-photo-meta">' +
                     '<span>' + deviceLabel(ph.device) + ' • ' + esc(fmtDateTime(ph.createdAt)) + '</span>' +
+                    (readOnly ? '' :
                     '<button type="button" class="wh-photo-del" title="حذف الصورة" ' +
                     'onclick="window.BayanWarehousePhotos.deletePhoto(\'' + key + '\', \'' + esc(ph.id) + '\')">' +
-                    '<i class="fa-solid fa-trash"></i></button>' +
+                    '<i class="fa-solid fa-trash"></i></button>') +
                     '</div>' +
                     (ph.caption ? '<div class="wh-photo-caption">' + esc(ph.caption) + '</div>' : '') +
                     '</div>';

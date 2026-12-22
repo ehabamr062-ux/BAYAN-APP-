@@ -6,7 +6,7 @@
 (function (global) {
     'use strict';
 
-    var ADMIN_VERSION = '1.0.0';
+    var ADMIN_VERSION = '1.0.2';
     var UNITS = ['قطعة', 'كرتونة', 'كيس', 'علبة', 'زجاجة', 'كيلو', 'لتر', 'دستة', 'باكو', 'شوال'];
     var LS_SERIAL_KEY = 'bayan_wh_admin_serial_v1';
     var LS_PIN_HASH_PREFIX = 'bayan_wh_admin_pin_hash_';
@@ -882,8 +882,8 @@
             '  <button type="button" class="wa-btn primary" onclick="window.BayanWarehouseAdmin.makeQuickRows()">اعمل السطور</button>' +
             '  <button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.addQuickRow()">+ سطر زيادة</button>' +
             '  <button type="button" class="wa-btn" id="wa-quick-mic" onclick="window.BayanWarehouseAdmin.dictateQuick()">🎤 إملاء صوتي</button>' +
-            '  <label class="wa-btn" style="cursor:pointer;">⬆️ استيراد من Excel (CSV)' +
-            '<input type="file" accept=".csv,text/csv" style="display:none;" onchange="window.BayanWarehouseAdmin.onQuickCsv(this)"></label>' +
+            '  <label class="wa-btn" style="cursor:pointer;">⬆️ استيراد من Excel' +
+            '<input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none;" onchange="window.BayanWarehouseAdmin.onQuickCsv(this)"></label>' +
             '  <button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.downloadQuickTemplate()">نموذج Excel جاهز</button>' +
             '</div>';
 
@@ -1108,12 +1108,100 @@
             '﻿اسم الصنف,الكمية,سعر التكلفة,سعر الجملة,سعر القطاعي,الباركود\nمكرونة حوا,79,18,21,25,\n');
     }
 
+
+    // Minimal .xlsx reader (no external library): unzip via DecompressionStream,
+    // read shared strings + first sheet, convert to CSV text for parseQuickCsv.
+    async function xlsxToCsvText(arrayBuffer) {
+        var bytes = new Uint8Array(arrayBuffer);
+        var view = new DataView(arrayBuffer);
+        // Find End Of Central Directory
+        var eocd = -1;
+        for (var i = bytes.length - 22; i >= 0; i--) {
+            if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+        }
+        if (eocd === -1) throw new Error('bad xlsx');
+        var count = view.getUint16(eocd + 10, true);
+        var cdOffset = view.getUint32(eocd + 16, true);
+        var entries = {};
+        var pos = cdOffset;
+        for (var n = 0; n < count; n++) {
+            var nameLen = view.getUint16(pos + 28, true);
+            var extraLen = view.getUint16(pos + 30, true);
+            var commentLen = view.getUint16(pos + 32, true);
+            var method = view.getUint16(pos + 10, true);
+            var compSize = view.getUint32(pos + 20, true);
+            var localOffset = view.getUint32(pos + 42, true);
+            var name = new TextDecoder().decode(bytes.slice(pos + 46, pos + 46 + nameLen));
+            entries[name] = { method: method, compSize: compSize, localOffset: localOffset };
+            pos += 46 + nameLen + extraLen + commentLen;
+        }
+        async function readEntry(name) {
+            var e = entries[name];
+            if (!e) return null;
+            var lNameLen = view.getUint16(e.localOffset + 26, true);
+            var lExtraLen = view.getUint16(e.localOffset + 28, true);
+            var dataStart = e.localOffset + 30 + lNameLen + lExtraLen;
+            var comp = bytes.slice(dataStart, dataStart + e.compSize);
+            if (e.method === 0) return new TextDecoder().decode(comp);
+            var stream = new Blob([comp]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+            return await new Response(stream).text();
+        }
+        var shared = [];
+        var sharedXml = await readEntry('xl/sharedStrings.xml');
+        if (sharedXml) {
+            var sdoc = new DOMParser().parseFromString(sharedXml, 'text/xml');
+            sdoc.querySelectorAll('si').forEach(function (si) {
+                var text = '';
+                si.querySelectorAll('t').forEach(function (t) { text += t.textContent; });
+                shared.push(text);
+            });
+        }
+        var sheetName = Object.keys(entries).filter(function (k) {
+            return /^xl\/worksheets\/sheet\d+\.xml$/.test(k);
+        }).sort()[0];
+        var sheetXml = await readEntry(sheetName);
+        if (!sheetXml) throw new Error('no sheet');
+        var doc = new DOMParser().parseFromString(sheetXml, 'text/xml');
+        var lines = [];
+        doc.querySelectorAll('row').forEach(function (row) {
+            var cells = [];
+            row.querySelectorAll('c').forEach(function (c) {
+                var ref = c.getAttribute('r') || '';
+                var colLetters = ref.replace(/[0-9]/g, '');
+                var col = 0;
+                for (var k = 0; k < colLetters.length; k++) {
+                    col = col * 26 + (colLetters.charCodeAt(k) - 64);
+                }
+                col -= 1;
+                var type = c.getAttribute('t');
+                var vEl = c.querySelector('v');
+                var isEl = c.querySelector('is t');
+                var val = '';
+                if (type === 's' && vEl) val = shared[Number(vEl.textContent)] || '';
+                else if (isEl) val = isEl.textContent;
+                else if (vEl) val = vEl.textContent;
+                while (cells.length < col) cells.push('');
+                cells[col] = '"' + String(val).replace(/"/g, '""') + '"';
+            });
+            lines.push(cells.join(','));
+        });
+        return lines.join('\n');
+    }
+
     function onQuickCsv(input) {
         var file = input && input.files && input.files[0];
         if (!file) return;
+        var isXlsx = /\.xlsx$/i.test(file.name || '');
         var reader = new FileReader();
-        reader.onload = function (ev) {
-            var rows = core().parseQuickCsv(String(ev.target.result || ''));
+        reader.onload = async function (ev) {
+            var text = '';
+            try {
+                text = isXlsx ? await xlsxToCsvText(ev.target.result) : String(ev.target.result || '');
+            } catch (err) {
+                showToast('⚠️ تعذر قراءة ملف Excel — جرّب تحفظه CSV', 'error');
+                return;
+            }
+            var rows = core().parseQuickCsv(text);
             if (rows.length === 0) {
                 showToast('⚠️ الملف فاضي أو صيغته مش مفهومة — جرّب النموذج الجاهز', 'error');
                 return;
@@ -1122,7 +1210,7 @@
             renderAdminShell();
             showToast('✅ اتقرأ ' + rows.length + ' صنف من الملف — راجعهم ودوس «احفظ الكل»', 'success');
         };
-        reader.readAsText(file, 'utf-8');
+        if (isXlsx) reader.readAsArrayBuffer(file); else reader.readAsText(file, 'utf-8');
         input.value = '';
     }
 

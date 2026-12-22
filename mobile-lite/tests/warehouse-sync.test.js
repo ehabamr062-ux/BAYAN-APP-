@@ -262,23 +262,25 @@ function createDeviceSandbox(name, role, sharedDb) {
     admin.client.ensurePhotos();
     phone.client.ensurePhotos();
     desktop.client.ensurePhotos();
-    const phonePhoto = await phone.client.addPhoto({ photoData: 'data:image/jpeg;base64,PHONE' });
-    assert.strictEqual(phonePhoto.ok, true);
-    assert.strictEqual(admin.client.getState().photos.length, 1);
-    assert.strictEqual(desktop.client.getState().photos.length, 1);
-    assert.strictEqual(admin.client.getState().photos[0].device, 'mobile-lite');
+    const blockedPhoto = await phone.client.addPhoto({ photoData: 'data:image/jpeg;base64,PHONE' });
+    assert.strictEqual(blockedPhoto.ok, false);
+    assert.strictEqual(blockedPhoto.code, 'ADMIN_ONLY');
 
     const adminPhoto = await admin.client.addPhoto({ photoData: 'data:image/jpeg;base64,ADMIN' });
     assert.strictEqual(adminPhoto.ok, true);
-    assert.strictEqual(phone.client.getState().photos.length, 2);
-    assert.strictEqual(desktop.client.getState().photos.length, 2);
-
-    const delPhoto = await desktop.client.deletePhoto(phonePhoto.photo.id);
-    assert.strictEqual(delPhoto.ok, true);
     assert.strictEqual(phone.client.getState().photos.length, 1);
-    assert.strictEqual(admin.client.getState().photos.length, 1);
-    assert.strictEqual(desktop.client.getState().photos[0].id, adminPhoto.photo.id);
-    console.log('ok - shared photos gallery syncs upload/delete across mobile, desktop and admin');
+    assert.strictEqual(desktop.client.getState().photos.length, 1);
+    assert.strictEqual(phone.client.getState().photos[0].device, 'warehouse-admin');
+
+    const blockedDel = await desktop.client.deletePhoto(adminPhoto.photo.id);
+    assert.strictEqual(blockedDel.ok, false);
+    assert.strictEqual(phone.client.getState().photos.length, 1);
+
+    const delPhoto = await admin.client.deletePhoto(adminPhoto.photo.id);
+    assert.strictEqual(delPhoto.ok, true);
+    assert.strictEqual(phone.client.getState().photos.length, 0);
+    assert.strictEqual(desktop.client.getState().photos.length, 0);
+    console.log('ok - photos upload/delete admin-only, mobile/desktop view read-only');
 
     // 9. Quick-add batch: many items in ONE batch commit, prices + duplicate skip,
     //    and mobile/desktop are blocked from batch-adding
