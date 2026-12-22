@@ -493,3 +493,9 @@
 .dwh-overlay input::placeholder { color: #64748b !important; opacity: 1; }
 .dwh-overlay label { color: #1e293b !important; }
 .dwh-item-card strong { color: #0f172a !important; }
+
+/* Dark-mode readability: reports/live cards are light, force dark text */
+.whr-card, .whr-kpi { color: #0f172a !important; }
+.whr-card strong, .whr-card-title, .whr-kpi-val, .whr-table td, .whr-table th { color: #0f172a !important; }
+.whr-mov-meta, .whr-kpi-label, .whr-kpi-sub, .whr-empty { color: #475569 !important; opacity: 1 !important; }
+.whr-btn, .whr-input { color: #0f172a !important; background: #ffffff !important; }

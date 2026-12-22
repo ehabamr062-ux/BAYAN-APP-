@@ -1,9 +1,9 @@
 // ============================================================
-//  Bayan Mobile Lite - Ultra-Fast Service Worker (v1.0.11)
+//  Bayan Mobile Lite - Ultra-Fast Service Worker (v1.0.12)
 //  Auto-Update & Resilient Cloud Sync Engine + «مخزني» 🚀
 // ============================================================
 
-const CACHE_NAME = 'bayan-mobile-lite-v111';
+const CACHE_NAME = 'bayan-mobile-lite-v112';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
