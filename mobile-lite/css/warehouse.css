@@ -307,9 +307,9 @@ body:not(.light-mode) .wh-chip.active {
     font-size: 15px;
     font-weight: 800;
     color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    word-break: break-word;
+    line-height: 1.4;
 }
 
 .wh-stock-badge {

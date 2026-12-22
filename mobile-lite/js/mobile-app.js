@@ -3,7 +3,7 @@
 //  Hot-Update & High-Resilience Cloud Sync Pipeline 🚀
 // ============================================================
 
-window.MOBILE_APP_VERSION = '1.0.10';
+window.MOBILE_APP_VERSION = '1.0.11';
 window._mobileSWReg = null;
 
 const firebaseConfig = {

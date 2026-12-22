@@ -2755,7 +2755,7 @@
             if (!btn) return;
             const inventory = JSON.parse(localStorage.getItem('acc_bayan_inventory') || '[]');
             const count = inventory.length;
-            btn.innerHTML = `📦 الأرصدة ${count > 0 ? `<span style="background:var(--gold1); color:var(--gold4); padding:2px 8px; border-radius:10px; font-size:12px; font-weight:900; margin-right:5px;">${count}</span>` : ''}`;
+            btn.innerHTML = `📦 متابعة الأرصدة ${count > 0 ? `<span style="background:var(--gold1); color:var(--gold4); padding:2px 8px; border-radius:10px; font-size:12px; font-weight:900; margin-right:5px;">${count}</span>` : ''}`;
         };
 
         // Initialize badge on load

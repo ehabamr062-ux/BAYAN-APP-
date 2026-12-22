@@ -6,7 +6,7 @@
 (function (global) {
     'use strict';
 
-    var ADMIN_VERSION = '1.0.3';
+    var ADMIN_VERSION = '1.0.4';
     var UNITS = ['قطعة', 'كرتونة', 'كيس', 'علبة', 'زجاجة', 'كيلو', 'لتر', 'دستة', 'باكو', 'شوال'];
     var LS_SERIAL_KEY = 'bayan_wh_admin_serial_v1';
     var LS_PIN_HASH_PREFIX = 'bayan_wh_admin_pin_hash_';
@@ -461,7 +461,7 @@
                     '  <div class="wa-thumb" onclick="window.BayanWarehouseAdmin.openLightbox(\'' + esc(it.id) + '\')" title="تكبير الصورة">' + thumb + '</div>' +
                     '  <div style="flex:1;min-width:0;">' +
                     '    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
-                    '      <strong style="font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(it.name) + '</strong>' +
+                    '      <strong style="font-size:15px;white-space:normal;word-break:break-word;line-height:1.4;">' + esc(it.name) + '</strong>' +
                     '      <span class="wa-badge ' + status + '">' + badge + '</span>' +
                     '    </div>' +
                     '    <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:#64748b;margin-top:5px;font-weight:700;">' +

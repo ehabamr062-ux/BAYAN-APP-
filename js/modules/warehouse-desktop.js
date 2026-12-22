@@ -282,7 +282,7 @@
                     '  <div class="dwh-thumb" onclick="window.BayanDesktopWarehouse.openLightbox(\'' + esc(item.id) + '\')" title="تكبير الصورة">' + thumb + '</div>' +
                     '  <div style="flex:1;min-width:0;">' +
                     '    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
-                    '      <strong style="font-size:15.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(item.name) + '</strong>' +
+                    '      <strong style="font-size:15.5px;white-space:normal;word-break:break-word;line-height:1.4;">' + esc(item.name) + '</strong>' +
                     '      <span class="dwh-badge ' + status + '">' + badgeText + '</span>' +
                     '    </div>' +
                     '    <div style="font-size:12.5px;color:#64748b;margin-top:5px;display:flex;gap:10px;flex-wrap:wrap;">' +
