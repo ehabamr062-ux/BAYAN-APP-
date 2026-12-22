@@ -81,9 +81,19 @@
         var getDb = config.getDb;
         var getSerial = config.getSerial;
         var deviceTag = config.deviceTag || 'mobile-lite';
+        var role = config.role === 'admin' ? 'admin' : 'withdraw_only';
         var onStateChange = typeof config.onStateChange === 'function' ? config.onStateChange : function () {};
         var onSyncStatus = typeof config.onSyncStatus === 'function' ? config.onSyncStatus : function () {};
         var onConflict = typeof config.onConflict === 'function' ? config.onConflict : function () {};
+
+        function requireAdmin(actionLabel) {
+            if (role === 'admin') return null;
+            return {
+                ok: false,
+                code: 'ADMIN_ONLY',
+                message: 'صلاحية ' + (actionLabel || 'الإدارة') + ' متاحة من لوحة تحكم البضاعة المستقلة لصاحب المحل بس'
+            };
+        }
 
         var activeSerial = '';
         var unsubItems = null;
@@ -522,6 +532,8 @@
         // ---------------- Public Actions ----------------
 
         async function createItem(input) {
+            var denied = requireAdmin('إضافة صنف جديد');
+            if (denied) return denied;
             var serial = activeSerial || currentSerial();
             if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
 
@@ -587,6 +599,8 @@
         }
 
         async function updateItem(itemId, patch, actor, adjustNote) {
+            var denied = requireAdmin('تعديل الصنف والأسعار والجرد');
+            if (denied) return denied;
             var serial = activeSerial || currentSerial();
             if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
 
@@ -666,6 +680,8 @@
         }
 
         async function deleteItem(itemId, actor) {
+            var denied = requireAdmin('حذف الصنف');
+            if (denied) return denied;
             var serial = activeSerial || currentSerial();
             if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
 
@@ -688,6 +704,11 @@
         }
 
         async function recordMovement(req) {
+            if (!req || req.type !== 'out') {
+                var label = req && req.type === 'in' ? 'تسجيل الوارد' : 'تسوية الجرد';
+                var denied = requireAdmin(label);
+                if (denied) return denied;
+            }
             var serial = activeSerial || currentSerial();
             if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
 
@@ -742,6 +763,7 @@
             clearForLogout: clearForLogout,
             flushQueue: flushQueue,
             getState: getMergedState,
+            getRole: function () { return role; },
             createItem: createItem,
             updateItem: updateItem,
             deleteItem: deleteItem,

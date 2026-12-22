@@ -1,0 +1,24 @@
+{
+  "name": "لوحة تحكم مخزني — صاحب المحل",
+  "short_name": "إدارة مخزني",
+  "description": "لوحة تحكم مستقلة لإدارة بضاعة المخزن والمراقبة اللحظية والتقارير لصاحب المحل",
+  "start_url": "./warehouse-admin.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f1f5f9",
+  "theme_color": "#0f766e",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [
+    {
+      "src": "icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

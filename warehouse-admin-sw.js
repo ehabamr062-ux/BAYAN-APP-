@@ -1,0 +1,71 @@
+// ============================================================
+//  Bayan Warehouse Admin - Service Worker (v1.0.0)
+// ============================================================
+const CACHE_NAME = 'bayan-warehouse-admin-v100';
+const ASSETS = [
+    './warehouse-admin.html',
+    './warehouse-admin-manifest.json',
+    './css/components/warehouse-admin.css',
+    './js/modules/warehouse-admin.js',
+    './mobile-lite/js/warehouse-core.js',
+    './mobile-lite/js/warehouse-sync.js',
+    './lib/firebase-app-compat.js',
+    './lib/firebase-firestore-compat.js',
+    './lib/fontawesome/css/all.min.css',
+    './icons/icon-192x192.png',
+    './icons/icon-512x512.png'
+];
+
+self.addEventListener('install', (event) => {
+    self.skipWaiting();
+    event.waitUntil(
+        caches.open(CACHE_NAME).then((cache) =>
+            Promise.allSettled(ASSETS.map((url) => cache.add(url)))
+        )
+    );
+});
+
+self.addEventListener('activate', (event) => {
+    event.waitUntil(
+        caches.keys().then((keys) =>
+            Promise.all(keys.map((k) => {
+                if (k.startsWith('bayan-warehouse-admin-') && k !== CACHE_NAME) {
+                    return caches.delete(k);
+                }
+            }))
+        ).then(() => self.clients.claim())
+    );
+});
+
+self.addEventListener('fetch', (event) => {
+    const req = event.request;
+    if (!req.url.startsWith('http')) return;
+    const url = new URL(req.url);
+    if (url.hostname.includes('firestore.googleapis.com') || url.hostname.includes('firebase')) return;
+
+    if (req.mode === 'navigate' || req.destination === 'document') {
+        event.respondWith(
+            fetch(req).then((res) => {
+                if (res && res.status === 200) {
+                    const copy = res.clone();
+                    caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+                }
+                return res;
+            }).catch(() => caches.match('./warehouse-admin.html'))
+        );
+        return;
+    }
+
+    event.respondWith(
+        caches.match(req).then((cached) => {
+            const net = fetch(req).then((res) => {
+                if (res && res.status === 200) {
+                    const copy = res.clone();
+                    caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+                }
+                return res;
+            }).catch(() => null);
+            return cached || net;
+        })
+    );
+});

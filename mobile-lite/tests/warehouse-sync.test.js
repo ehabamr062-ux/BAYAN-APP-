@@ -1,6 +1,8 @@
 // Run: node mobile-lite/tests/warehouse-sync.test.js
-// End-to-end integration test of warehouse-sync.js across two simulated devices (Phone + Desktop)
-// with an in-memory Firestore Transaction & Snapshot engine, testing offline queue, concurrency, and tombstones.
+// 3-App End-to-End Integration Test:
+//   - Standalone Owner Admin (role: 'admin', deviceTag: 'warehouse-admin')
+//   - Bayan Mobile Lite (role: 'withdraw_only', deviceTag: 'mobile-lite')
+//   - Bayan Desktop (role: 'withdraw_only', deviceTag: 'desktop')
 'use strict';
 const assert = require('assert');
 const vm = require('vm');
@@ -8,8 +10,8 @@ const fs = require('fs');
 const path = require('path');
 
 function createMockFirestore() {
-    const store = new Map(); // path -> doc data
-    const listeners = new Map(); // colPath -> Set<callback>
+    const store = new Map();
+    const listeners = new Map();
 
     function notifyCol(colPath) {
         const set = listeners.get(colPath);
@@ -20,14 +22,24 @@ function createMockFirestore() {
                 docs.push({ id: k.slice(colPath.length + 1), data: () => JSON.parse(JSON.stringify(v)) });
             }
         }
-        const snap = { forEach: (cb) => docs.forEach(cb) };
+        const snap = { forEach: (cb) => docs.forEach(cb), empty: docs.length === 0 };
         set.forEach((cb) => cb(snap));
     }
 
     function docRef(docPath) {
         return {
             _path: docPath,
-            collection(sub) { return colRef(docPath + '/' + sub); }
+            collection(sub) { return colRef(docPath + '/' + sub); },
+            async get() {
+                const has = store.has(docPath);
+                return { exists: has, data: () => (has ? JSON.parse(JSON.stringify(store.get(docPath))) : undefined) };
+            },
+            async set(data, opts) {
+                const prev = opts && opts.merge && store.has(docPath) ? store.get(docPath) : {};
+                store.set(docPath, Object.assign({}, prev, JSON.parse(JSON.stringify(data))));
+                const idx = docPath.lastIndexOf('/');
+                notifyCol(docPath.slice(0, idx));
+            }
         };
     }
 
@@ -35,6 +47,20 @@ function createMockFirestore() {
         return {
             _path: colPath,
             doc(id) { return docRef(colPath + '/' + id); },
+            limit() {
+                return {
+                    async get() {
+                        const docs = [];
+                        for (const [k] of store.entries()) {
+                            if (k.startsWith(colPath + '/') && k.slice(colPath.length + 1).indexOf('/') === -1) {
+                                docs.push(k);
+                                break;
+                            }
+                        }
+                        return { empty: docs.length === 0 };
+                    }
+                };
+            },
             onSnapshot(cb) {
                 if (!listeners.has(colPath)) listeners.set(colPath, new Set());
                 listeners.get(colPath).add(cb);
@@ -45,6 +71,7 @@ function createMockFirestore() {
     }
 
     return {
+        _store: store,
         collection(name) { return colRef(name); },
         async runTransaction(fn) {
             const writes = [];
@@ -73,23 +100,10 @@ function createMockFirestore() {
     };
 }
 
-function createDeviceSandbox(name, sharedDb) {
+function createDeviceSandbox(name, role, sharedDb) {
     const ls = new Map();
-    const eventListeners = {};
     const sandbox = {
-        console,
-        Date,
-        Math,
-        JSON,
-        Number,
-        String,
-        Boolean,
-        Array,
-        Object,
-        RegExp,
-        Promise,
-        setTimeout,
-        clearTimeout,
+        console, Date, Math, JSON, Number, String, Boolean, Array, Object, RegExp, Promise, setTimeout, clearTimeout,
         navigator: { onLine: true },
         localStorage: {
             getItem: (k) => (ls.has(k) ? ls.get(k) : null),
@@ -99,13 +113,7 @@ function createDeviceSandbox(name, sharedDb) {
         window: null
     };
     sandbox.window = sandbox;
-    sandbox.addEventListener = (ev, fn) => {
-        if (!eventListeners[ev]) eventListeners[ev] = [];
-        eventListeners[ev].push(fn);
-    };
-    sandbox.emitEvent = (ev) => {
-        (eventListeners[ev] || []).forEach((fn) => fn());
-    };
+    sandbox.addEventListener = () => {};
 
     const coreSrc = fs.readFileSync(path.join(__dirname, '../js/warehouse-core.js'), 'utf8');
     const syncSrc = fs.readFileSync(path.join(__dirname, '../js/warehouse-sync.js'), 'utf8');
@@ -117,6 +125,7 @@ function createDeviceSandbox(name, sharedDb) {
         getDb: () => sharedDb,
         getSerial: () => 'TEST-SERIAL-99',
         deviceTag: name,
+        role: role,
         onConflict: (c) => conflicts.push(c)
     });
 
@@ -125,14 +134,26 @@ function createDeviceSandbox(name, sharedDb) {
 
 (async () => {
     const sharedDb = createMockFirestore();
-    const phone = createDeviceSandbox('mobile-lite', sharedDb);
-    const desktop = createDeviceSandbox('desktop', sharedDb);
+    const admin = createDeviceSandbox('warehouse-admin', 'admin', sharedDb);
+    const phone = createDeviceSandbox('mobile-lite', 'withdraw_only', sharedDb);
+    const desktop = createDeviceSandbox('desktop', 'withdraw_only', sharedDb);
 
+    admin.client.start('TEST-SERIAL-99');
     phone.client.start('TEST-SERIAL-99');
     desktop.client.start('TEST-SERIAL-99');
 
-    // 1. Phone adds item -> appears immediately on Desktop with same photo & quantity
-    const addRes = await phone.client.createItem({
+    // 1. Mobile & Desktop are strictly BLOCKED from adding/editing/deleting/in/adjust
+    const phoneCreate = await phone.client.createItem({ name: 'محاولة غير مصرحة', quantity: 10 });
+    assert.strictEqual(phoneCreate.ok, false);
+    assert.strictEqual(phoneCreate.code, 'ADMIN_ONLY');
+
+    const deskCreate = await desktop.client.createItem({ name: 'محاولة من الكمبيوتر', quantity: 10 });
+    assert.strictEqual(deskCreate.ok, false);
+    assert.strictEqual(deskCreate.code, 'ADMIN_ONLY');
+    console.log('ok - mobile and desktop cannot add items (admin-only enforced)');
+
+    // 2. Standalone Admin adds item -> appears immediately on BOTH Mobile & Desktop
+    const addRes = await admin.client.createItem({
         name: 'مكرونة حوا',
         unit: 'كيس',
         quantity: 79,
@@ -143,93 +164,82 @@ function createDeviceSandbox(name, sharedDb) {
     });
     assert.strictEqual(addRes.ok, true);
     assert.strictEqual(addRes.synced, true);
-    const desktopState1 = desktop.client.getState();
-    assert.strictEqual(desktopState1.items.length, 1);
-    assert.strictEqual(desktopState1.items[0].name, 'مكرونة حوا');
-    assert.strictEqual(desktopState1.items[0].quantity, 79);
-    assert.strictEqual(desktopState1.items[0].photoData, 'data:image/jpeg;base64,/9j/FAKE');
-    console.log('ok - item added on phone appears immediately on desktop with same photo and stock');
+    assert.strictEqual(phone.client.getState().items.length, 1);
+    assert.strictEqual(desktop.client.getState().items.length, 1);
+    assert.strictEqual(phone.client.getState().items[0].quantity, 79);
+    assert.strictEqual(desktop.client.getState().items[0].photoData, 'data:image/jpeg;base64,/9j/FAKE');
+    console.log('ok - item added in standalone admin appears immediately on mobile and desktop');
 
     const itemId = addRes.item.id;
 
-    // 2. Desktop withdraws 10 -> Phone immediately sees 69 + movement with actor
-    const outRes = await desktop.client.recordMovement({
-        itemId,
-        type: 'out',
-        quantity: 10,
-        actor: 'أحمد',
-        note: 'رف المحل'
-    });
-    assert.strictEqual(outRes.ok, true);
-    assert.strictEqual(phone.client.getState().items[0].quantity, 69);
-    assert.strictEqual(phone.client.getState().movements[0].actor, 'أحمد');
-    console.log('ok - withdrawal from desktop updates phone stock immediately with actor name');
+    // 3. Mobile & Desktop are BLOCKED from edit, delete, in, and adjust on existing item
+    assert.strictEqual((await phone.client.updateItem(itemId, { sellPrice: 999 }, 'كاشير')).code, 'ADMIN_ONLY');
+    assert.strictEqual((await desktop.client.deleteItem(itemId, 'كاشير')).code, 'ADMIN_ONLY');
+    assert.strictEqual((await phone.client.recordMovement({ itemId, type: 'in', quantity: 5, actor: 'كاشير' })).code, 'ADMIN_ONLY');
+    assert.strictEqual((await desktop.client.recordMovement({ itemId, type: 'adjust', targetQuantity: 50, actor: 'كاشير' })).code, 'ADMIN_ONLY');
+    assert.strictEqual(admin.client.getState().items[0].quantity, 79);
+    console.log('ok - edit, delete, in, and stocktake adjust are blocked on mobile and desktop');
 
-    // 3. Over-withdraw rejected
-    const badOut = await phone.client.recordMovement({
-        itemId,
-        type: 'out',
-        quantity: 100,
-        actor: 'كريم'
-    });
+    // 4. Withdrawal from Mobile AND withdrawal from Desktop both update balance and appear in Admin live feed
+    const mobOut = await phone.client.recordMovement({ itemId, type: 'out', quantity: 10, actor: 'أحمد', note: 'رف الموبايل' });
+    assert.strictEqual(mobOut.ok, true);
+    assert.strictEqual(admin.client.getState().items[0].quantity, 69);
+
+    const deskOut = await desktop.client.recordMovement({ itemId, type: 'out', quantity: 9, actor: 'محمد', note: 'كاشير الكمبيوتر' });
+    assert.strictEqual(deskOut.ok, true);
+    assert.strictEqual(admin.client.getState().items[0].quantity, 60);
+    assert.strictEqual(phone.client.getState().items[0].quantity, 60);
+
+    const adminMovs = admin.client.getState().movements;
+    assert.strictEqual(adminMovs[0].actor, 'محمد');
+    assert.strictEqual(adminMovs[0].device, 'desktop');
+    assert.strictEqual(adminMovs[1].actor, 'أحمد');
+    assert.strictEqual(adminMovs[1].device, 'mobile-lite');
+    console.log('ok - withdrawals from mobile and desktop deduct stock and appear live in admin dashboard');
+
+    // 5. Over-withdraw rejected on mobile/desktop
+    const badOut = await phone.client.recordMovement({ itemId, type: 'out', quantity: 100, actor: 'كريم' });
     assert.strictEqual(badOut.ok, false);
     assert.strictEqual(badOut.code, 'INSUFFICIENT_STOCK');
-    assert.strictEqual(desktop.client.getState().items[0].quantity, 69);
-    console.log('ok - withdrawal exceeding balance is rejected without modifying stock');
+    assert.strictEqual(admin.client.getState().items[0].quantity, 60);
+    console.log('ok - withdrawal exceeding balance is rejected cleanly');
 
-    // 4. Phone goes OFFLINE, queues +20 IN, while Desktop records -9 OUT online
+    // 6. Offline withdrawal on Mobile + concurrent Admin IN restock -> both merge cleanly on reconnect
     phone.sandbox.navigator.onLine = false;
-    const offlineIn = await phone.client.recordMovement({
-        itemId,
-        type: 'in',
-        quantity: 20,
-        actor: 'موبايل أوفلاين'
-    });
-    assert.strictEqual(offlineIn.ok, true);
-    assert.strictEqual(offlineIn.synced, false);
+    const offlineOut = await phone.client.recordMovement({ itemId, type: 'out', quantity: 5, actor: 'سحب أوفلاين' });
+    assert.strictEqual(offlineOut.ok, true);
+    assert.strictEqual(offlineOut.synced, false);
     assert.strictEqual(phone.client.getState().pendingCount, 1);
 
-    // Desktop withdraws 9 while phone is offline (69 - 9 = 60 in cloud)
-    const deskOut2 = await desktop.client.recordMovement({
-        itemId,
-        type: 'out',
-        quantity: 9,
-        actor: 'كمبيوتر'
-    });
-    assert.strictEqual(deskOut2.ok, true);
-    assert.strictEqual(desktop.client.getState().items[0].quantity, 60);
+    // Admin adds +20 IN while mobile is offline (60 + 20 = 80 in cloud)
+    const adminIn = await admin.client.recordMovement({ itemId, type: 'in', quantity: 20, actor: 'صاحب المحل', note: 'توريد جديد' });
+    assert.strictEqual(adminIn.ok, true);
+    assert.strictEqual(admin.client.getState().items[0].quantity, 80);
 
-    // Phone comes back online -> queue flushes inside Transaction -> final stock = 60 + 20 = 80 on BOTH devices!
+    // Mobile comes back online -> flushes -5 -> final balance = 75 across all 3 apps!
     phone.sandbox.navigator.onLine = true;
     await phone.client.flushQueue();
     assert.strictEqual(phone.client.getState().pendingCount, 0);
-    assert.strictEqual(phone.client.getState().items[0].quantity, 80);
-    assert.strictEqual(desktop.client.getState().items[0].quantity, 80);
-    console.log('ok - offline movement syncs on reconnect without overwriting concurrent desktop movement');
-
-    // 5. Manual stocktake update creates an adjust movement (never silent)
-    const adjRes = await desktop.client.updateItem(itemId, { quantity: 75 }, 'صاحب المحل', 'جرد فعلي');
-    assert.strictEqual(adjRes.ok, true);
-    assert.strictEqual(adjRes.adjusted, true);
+    assert.strictEqual(admin.client.getState().items[0].quantity, 75);
     assert.strictEqual(phone.client.getState().items[0].quantity, 75);
-    assert.strictEqual(phone.client.getState().movements[0].type, 'adjust');
-    assert.strictEqual(phone.client.getState().movements[0].delta, -5);
-    console.log('ok - manual quantity edit records an immutable adjust movement');
+    assert.strictEqual(desktop.client.getState().items[0].quantity, 75);
+    console.log('ok - offline mobile withdrawal syncs with concurrent admin restock without data loss');
 
-    // 6. Delete sets tombstone -> item disappears on both devices and offline edit cannot resurrect it
-    phone.sandbox.navigator.onLine = false;
-    await phone.client.updateItem(itemId, { name: 'تعديل قديم أوفلاين' }, 'موبايل');
-    await desktop.client.deleteItem(itemId, 'صاحب المحل');
-    assert.strictEqual(desktop.client.getState().items.length, 0);
+    // 7. Admin manual stocktake & delete tombstone propagate cleanly to Mobile & Desktop
+    const adj = await admin.client.updateItem(itemId, { quantity: 70 }, 'صاحب المحل', 'جرد نهاية اليوم');
+    assert.strictEqual(adj.ok, true);
+    assert.strictEqual(adj.adjusted, true);
+    assert.strictEqual(phone.client.getState().items[0].quantity, 70);
+    assert.strictEqual(admin.client.getState().movements[0].type, 'adjust');
 
-    phone.sandbox.navigator.onLine = true;
-    await phone.client.flushQueue();
+    const del = await admin.client.deleteItem(itemId, 'صاحب المحل');
+    assert.strictEqual(del.ok, true);
     assert.strictEqual(phone.client.getState().items.length, 0);
     assert.strictEqual(desktop.client.getState().items.length, 0);
-    assert.strictEqual(phone.conflicts.length, 1); // conflict surfaced honestly!
-    console.log('ok - deleted item stays deleted and stale offline edit cannot resurrect it');
+    assert.strictEqual(admin.client.getState().items.length, 0);
+    console.log('ok - admin stocktake adjust and delete tombstone propagate cleanly to all apps');
 
-    console.log('\n6 warehouse integration tests passed');
+    console.log('\n7 three-app warehouse integration tests passed');
 })().catch((err) => {
     console.error(err);
     process.exit(1);

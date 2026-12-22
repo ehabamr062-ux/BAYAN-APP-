@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>لوحة تحكم مخزني — إدارة البضاعة لصاحب المحل</title>
+
+    <link rel="manifest" href="warehouse-admin-manifest.json">
+    <meta name="theme-color" content="#0f766e">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="إدارة مخزني">
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192x192.png">
+    <link rel="apple-touch-icon" sizes="192x192" href="icons/icon-192x192.png">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="lib/fontawesome/css/all.min.css">
+    <link rel="stylesheet" href="css/components/warehouse-admin.css?v=1.0.0">
+</head>
+<body>
+
+    <!-- Toast Notification Host -->
+    <div id="wa-toast-host" class="wa-toast-host"></div>
+
+    <!-- ============================================================
+         Auth Gate: Serial + Owner PIN (Blocks ALL warehouse data until unlocked)
+         ============================================================ -->
+    <main id="wa-auth-gate" class="wa-auth-gate">
+        <div class="wa-auth-card">
+            <div class="wa-auth-badge">
+                <i class="fa-solid fa-warehouse"></i>
+            </div>
+            <h1 class="wa-auth-title">لوحة تحكم مخزني</h1>
+            <p class="wa-auth-sub" id="wa-auth-subtitle">
+                برنامج الإدارة المستقل لصاحب المحل — ادخل كود السيريال ورمز PIN عشان تفتح المخزن
+            </p>
+
+            <div id="wa-auth-error" class="wa-auth-error" style="display:none;"></div>
+
+            <form id="wa-auth-form" class="wa-auth-form" onsubmit="event.preventDefault(); window.BayanWarehouseAdmin.submitAuth();">
+                <div class="wa-field">
+                    <label for="wa-login-serial">كود السيريال</label>
+                    <input type="text" id="wa-login-serial" class="wa-input" placeholder="مثال: BYN-XXXX-XXXX" autocomplete="off" dir="ltr" style="text-align:center;font-weight:800;">
+                </div>
+
+                <div class="wa-field">
+                    <label for="wa-login-pin" id="wa-login-pin-label">رمز PIN صاحب المحل (4 إلى 6 أرقام)</label>
+                    <input type="password" id="wa-login-pin" class="wa-input wa-pin-input" placeholder="••••" inputmode="numeric" maxlength="6" autocomplete="off">
+                </div>
+
+                <div class="wa-field" id="wa-login-pin-confirm-wrap" style="display:none;">
+                    <label for="wa-login-pin-confirm">تأكيد رمز PIN الجديد</label>
+                    <input type="password" id="wa-login-pin-confirm" class="wa-input wa-pin-input" placeholder="••••" inputmode="numeric" maxlength="6" autocomplete="off">
+                </div>
+
+                <button type="submit" id="wa-auth-submit-btn" class="wa-btn primary wa-btn-full">
+                    <i class="fa-solid fa-unlock-keyhole"></i>
+                    <span>دخول لوحة التحكم</span>
+                </button>
+            </form>
+
+            <div class="wa-auth-footer">
+                <i class="fa-solid fa-shield-halved"></i>
+                <span>البيانات وأدوات الإدارة مخفية تمامًا قبل التحقق من السيريال ورمز PIN</span>
+            </div>
+        </div>
+    </main>
+
+    <!-- ============================================================
+         Unlocked Admin Shell (Populated ONLY after Serial + PIN verification)
+         ============================================================ -->
+    <div id="wa-app-shell" class="wa-app-shell" style="display:none;"></div>
+
+    <!-- Offline-vendored Firebase SDK -->
+    <script src="lib/firebase-app-compat.js"></script>
+    <script src="lib/firebase-firestore-compat.js"></script>
+
+    <!-- Shared Warehouse Core & Atomic Sync Engine -->
+    <script src="mobile-lite/js/warehouse-core.js?v=1.0.7"></script>
+    <script src="mobile-lite/js/warehouse-sync.js?v=1.0.7"></script>
+
+    <!-- Standalone Admin Controller -->
+    <script src="js/modules/warehouse-admin.js?v=1.0.0"></script>
+</body>
+</html>
