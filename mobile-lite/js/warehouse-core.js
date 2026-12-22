@@ -81,6 +81,38 @@
         return localDateStr(d);
     }
 
+    // Period presets for reports dropdown (week starts Saturday, Egypt).
+    var PERIOD_PRESETS = [
+        { key: 'today', label: 'اليوم' },
+        { key: 'yesterday', label: 'أمس' },
+        { key: 'current_week', label: 'الأسبوع الحالي' },
+        { key: 'last_week', label: 'الأسبوع السابق' },
+        { key: 'last_7', label: 'آخر 7 أيام' },
+        { key: 'last_30', label: 'آخر 30 يوم' },
+        { key: 'current_year', label: 'العام الحالي' },
+        { key: 'last_year', label: 'العام السابق' },
+        { key: 'custom', label: 'فترة مخصصة' }
+    ];
+
+    function presetRange(key, referenceToday) {
+        var today = localDateStr(referenceToday || new Date());
+        var parts = today.split('-').map(Number);
+        var d = new Date(parts[0], parts[1] - 1, parts[2]);
+        var sinceSat = (d.getDay() + 1) % 7;
+        var weekStart = shiftDateStr(today, -sinceSat);
+        switch (key) {
+            case 'today': return { start: today, end: today };
+            case 'yesterday': { var y = shiftDateStr(today, -1); return { start: y, end: y }; }
+            case 'current_week': return { start: weekStart, end: today };
+            case 'last_week': return { start: shiftDateStr(weekStart, -7), end: shiftDateStr(weekStart, -1) };
+            case 'last_7': return { start: shiftDateStr(today, -6), end: today };
+            case 'last_30': return { start: shiftDateStr(today, -29), end: today };
+            case 'current_year': return { start: parts[0] + '-01-01', end: today };
+            case 'last_year': return { start: (parts[0] - 1) + '-01-01', end: (parts[0] - 1) + '-12-31' };
+            default: return null;
+        }
+    }
+
     function generateId(prefix) {
         return (prefix || 'wh') + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
     }
@@ -121,6 +153,7 @@
             costPrice: toOptionalPrice(input && input.costPrice),
             photoData: typeof (input && input.photoData) === 'string' ? input.photoData : '',
             barcode: String((input && input.barcode) || '').trim(),
+            notes: String((input && input.notes) || '').trim(),
             deleted: Boolean(input && input.deleted),
             deletedAt: (input && input.deletedAt) || null,
             deletedBy: (input && input.deletedBy) || null,
@@ -180,6 +213,7 @@
             createdAt: existingItem.createdAt || incoming.createdAt,
             createdBy: existingItem.createdBy || incoming.createdBy,
             normalizedName: normalizeArabic(incoming.name || existingItem.name),
+            notes: incoming.notes !== undefined ? String(incoming.notes || '') : (existingItem.notes || ''),
             deleted: false,
             deletedAt: null,
             deletedBy: null
@@ -407,7 +441,8 @@
                 // Index: normalizedName is stored on the item, so search does
                 // not re-normalize every name on every keystroke.
                 var hay = (item.normalizedName || normalizeArabic(item.name || '')) +
-                    ' ' + normalizeArabic(item.unit || '') + ' ' + String(item.barcode || '');
+                    ' ' + normalizeArabic(item.unit || '') + ' ' + String(item.barcode || '') +
+                    ' ' + normalizeArabic(item.notes || '');
                 return words.every(function (w) { return hay.indexOf(w) !== -1; });
             });
         }
@@ -734,6 +769,8 @@
         roundQty: roundQty,
         localDateStr: localDateStr,
         shiftDateStr: shiftDateStr,
+        PERIOD_PRESETS: PERIOD_PRESETS,
+        presetRange: presetRange,
         generateId: generateId,
         sanitizeItemInput: sanitizeItemInput,
         getStockStatus: getStockStatus,

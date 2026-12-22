@@ -6,7 +6,7 @@
 (function (global) {
     'use strict';
 
-    var ADMIN_VERSION = '1.0.2';
+    var ADMIN_VERSION = '1.0.3';
     var UNITS = ['قطعة', 'كرتونة', 'كيس', 'علبة', 'زجاجة', 'كيلو', 'لتر', 'دستة', 'باكو', 'شوال'];
     var LS_SERIAL_KEY = 'bayan_wh_admin_serial_v1';
     var LS_PIN_HASH_PREFIX = 'bayan_wh_admin_pin_hash_';
@@ -467,6 +467,7 @@
                     '    <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:#64748b;margin-top:5px;font-weight:700;">' +
                     '      <span>الوحدة: ' + esc(it.unit) + '</span>' + prices +
                     '    </div>' +
+                    (it.notes ? '    <div style="font-size:12.5px;color:#475569;margin-top:4px;font-weight:700;">📝 ' + esc(it.notes) + '</div>' : '') +
                     '  </div>' +
                     '</div>' +
                     '<div class="wa-item-actions">' +
@@ -533,11 +534,12 @@
             '</div>';
 
         html += '<div class="wa-card"><div class="wa-card-title"><span>📅 اختيار الفترة الزمنية</span>' +
-            '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
-            '<button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.setPreset(\'today\')">النهاردة</button>' +
-            '<button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.setPreset(\'week\')">آخر 7 أيام</button>' +
-            '<button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.setPreset(\'month\')">آخر 30 يوم</button>' +
-            '</div></div>' +
+            '<label style="font-weight:800;">الفترة الزمنية ' +
+            '<select class="wa-select" style="width:auto;display:inline-block;" onchange="window.BayanWarehouseAdmin.setPreset(this.value)">' +
+            core().PERIOD_PRESETS.map(function (pr) {
+                return '<option value="' + pr.key + '" ' + ((state.reportPreset || 'today') === pr.key ? 'selected' : '') + '>' + pr.label + '</option>';
+            }).join('') +
+            '</select></label></div>' +
             '<div class="wa-grid-2">' +
             '<div class="wa-field"><label>من تاريخ</label><input type="date" class="wa-input" value="' + esc(state.reportStart) + '" onchange="window.BayanWarehouseAdmin.setRange(this.value, null)"></div>' +
             '<div class="wa-field"><label>إلى تاريخ</label><input type="date" class="wa-input" value="' + esc(state.reportEnd) + '" onchange="window.BayanWarehouseAdmin.setRange(null, this.value)"></div>' +
@@ -620,6 +622,7 @@
             '      <div class="wa-field"><label>سعر التكلفة (اختياري)</label><input type="number" id="wa-f-cost" class="wa-input" inputmode="decimal" min="0" step="any" placeholder="اختياري"></div>' +
             '    </div>' +
             '    <div class="wa-field"><label>حد التنبيه لقرب النفاذ</label><input type="number" id="wa-f-min" class="wa-input" inputmode="numeric" min="0" value="5"></div>' +
+            '    <div class="wa-field"><label>ملاحظات الصنف (اختياري — زي الأطعمة: مانجا، تفاح، كوكتيل)</label><input type="text" id="wa-f-notes" class="wa-input" placeholder="مثال: مانجا، تفاح، كوكتيل"></div>' +
             '    <button type="button" class="wa-btn primary wa-btn-full" onclick="window.BayanWarehouseAdmin.submitItemForm()">💾 حفظ الصنف</button>' +
             '  </div></div>' +
 
@@ -672,10 +675,9 @@
     }
 
     function setPreset(p) {
-        var today = core().localDateStr(new Date());
-        if (p === 'today') { state.reportStart = today; state.reportEnd = today; }
-        else if (p === 'week') { state.reportStart = core().shiftDateStr(today, -6); state.reportEnd = today; }
-        else if (p === 'month') { state.reportStart = core().shiftDateStr(today, -29); state.reportEnd = today; }
+        state.reportPreset = p;
+        var range = core().presetRange(p);
+        if (range) { state.reportStart = range.start; state.reportEnd = range.end; }
         renderAdminShell();
     }
 
@@ -708,6 +710,7 @@
         document.getElementById('wa-f-sell').value = (it && it.sellPrice !== null && it.sellPrice !== undefined) ? it.sellPrice : '';
         document.getElementById('wa-f-cost').value = (it && it.costPrice !== null && it.costPrice !== undefined) ? it.costPrice : '';
         document.getElementById('wa-f-min').value = it ? it.minStock : 5;
+        document.getElementById('wa-f-notes').value = it ? (it.notes || '') : '';
         renderPhotoPreview();
         document.getElementById('wa-item-modal').classList.add('active');
     }
@@ -754,6 +757,7 @@
         var cost = document.getElementById('wa-f-cost').value;
         var min = document.getElementById('wa-f-min').value;
         var adjNote = document.getElementById('wa-f-adj-note').value.trim();
+        var notes = document.getElementById('wa-f-notes').value.trim();
 
         if (!name) { showToast('⚠️ اكتب اسم الصنف الأول', 'error'); return; }
 
@@ -761,12 +765,12 @@
             ? await syncClient.updateItem(state.editingItemId, {
                 name: name, quantity: qty === '' ? 0 : qty, unit: unit,
                 sellPrice: sell === '' ? null : sell, costPrice: cost === '' ? null : cost,
-                minStock: min === '' ? 5 : min, photoData: state.draftPhotoData
+                minStock: min === '' ? 5 : min, photoData: state.draftPhotoData, notes: notes
             }, 'صاحب المحل', adjNote || 'تسوية جرد من لوحة التحكم')
             : await syncClient.createItem({
                 name: name, quantity: qty === '' ? 0 : qty, unit: unit,
                 sellPrice: sell === '' ? null : sell, costPrice: cost === '' ? null : cost,
-                minStock: min === '' ? 5 : min, photoData: state.draftPhotoData, actor: 'صاحب المحل'
+                minStock: min === '' ? 5 : min, photoData: state.draftPhotoData, notes: notes, actor: 'صاحب المحل'
             });
 
         if (!res.ok) { showToast('❌ ' + (res.message || 'حصل خطأ'), 'error'); return; }

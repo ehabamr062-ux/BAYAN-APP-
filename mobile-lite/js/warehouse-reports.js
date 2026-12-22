@@ -38,7 +38,7 @@
 
     function attach(key, state, rerender) {
         if (!state.reportState) {
-            state.reportState = { start: '', end: '', logItemId: '', logType: 'all', logQuery: '' };
+            state.reportState = { start: '', end: '', preset: 'today', logItemId: '', logType: 'all', logQuery: '' };
         }
         handlers[key] = { state: state, rerender: rerender };
     }
@@ -100,11 +100,12 @@
             '</div>';
 
         html += '<div class="whr-card"><div class="whr-card-title">📅 اختيار الفترة الزمنية</div>' +
-            '<div class="whr-row">' +
-            '<button type="button" class="whr-btn" onclick="window.BayanWarehouseReports.setPreset(\'' + key + '\',\'today\')">النهاردة</button>' +
-            '<button type="button" class="whr-btn" onclick="window.BayanWarehouseReports.setPreset(\'' + key + '\',\'week\')">آخر 7 أيام</button>' +
-            '<button type="button" class="whr-btn" onclick="window.BayanWarehouseReports.setPreset(\'' + key + '\',\'month\')">آخر 30 يوم</button>' +
-            '</div><div class="whr-row">' +
+            '<div class="whr-row"><label>الفترة الزمنية ' +
+            '<select class="whr-input" onchange="window.BayanWarehouseReports.setPreset(\'' + key + '\',this.value)">' +
+            core().PERIOD_PRESETS.map(function (pr) {
+                return '<option value="' + pr.key + '" ' + ((rs.preset || 'today') === pr.key ? 'selected' : '') + '>' + pr.label + '</option>';
+            }).join('') +
+            '</select></label></div><div class="whr-row">' +
             '<label>من <input type="date" class="whr-input" value="' + esc(rs.start) + '" onchange="window.BayanWarehouseReports.setRange(\'' + key + '\',this.value,null)"></label>' +
             '<label>إلى <input type="date" class="whr-input" value="' + esc(rs.end) + '" onchange="window.BayanWarehouseReports.setRange(\'' + key + '\',null,this.value)"></label>' +
             '</div>' +
@@ -141,10 +142,9 @@
     function setPreset(key, p) {
         var h = handlers[key];
         if (!h) return;
-        var today = core().localDateStr(new Date());
-        if (p === 'today') { h.state.reportState.start = today; h.state.reportState.end = today; }
-        else if (p === 'week') { h.state.reportState.start = core().shiftDateStr(today, -6); h.state.reportState.end = today; }
-        else if (p === 'month') { h.state.reportState.start = core().shiftDateStr(today, -29); h.state.reportState.end = today; }
+        h.state.reportState.preset = p;
+        var range = core().presetRange(p);
+        if (range) { h.state.reportState.start = range.start; h.state.reportState.end = range.end; }
         h.rerender();
     }
 
@@ -153,6 +153,7 @@
         if (!h) return;
         if (start) h.state.reportState.start = start;
         if (end) h.state.reportState.end = end;
+        h.state.reportState.preset = 'custom';
         h.rerender();
     }
 

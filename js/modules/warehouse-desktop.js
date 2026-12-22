@@ -288,6 +288,7 @@
                     '    <div style="font-size:12.5px;color:#64748b;margin-top:5px;display:flex;gap:10px;flex-wrap:wrap;">' +
                     '      <span>الوحدة: ' + esc(item.unit) + '</span>' + sellPrice +
                     '    </div>' +
+                    (item.notes ? '    <div style="font-size:12.5px;color:#475569;margin-top:4px;">📝 ' + esc(item.notes) + '</div>' : '') +
                     '  </div>' +
                     '</div>' +
                     '<button type="button" class="dwh-btn out" style="width:100%;justify-content:center;" ' +

@@ -284,6 +284,7 @@
                     '      <span class="wh-stock-badge ' + status + '">' + badgeText + '</span>' +
                     '    </div>' +
                     '    <div class="wh-item-meta"><span>الوحدة: ' + esc(item.unit) + '</span>' + sellTag + '</div>' +
+                    (item.notes ? '    <div class="wh-item-meta"><span>📝 ' + esc(item.notes) + '</span></div>' : '') +
                     '  </div>' +
                     '</div>' +
                     '<button type="button" class="wh-act-btn wh-act-out" style="width:100%;" ' +
