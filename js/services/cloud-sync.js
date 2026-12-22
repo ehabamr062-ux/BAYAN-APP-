@@ -1774,6 +1774,9 @@ const firebaseConfig = {
 
             function startRealtimeSync() {
                 if (!globalUserId || !db) return;
+                if (window.BayanDesktopWarehouse && typeof window.BayanDesktopWarehouse.startSyncIfLoggedIn === 'function') {
+                    window.BayanDesktopWarehouse.startSyncIfLoggedIn(globalUserId);
+                }
 
                 const selectedDate = document.getElementById('dateInput')?.value;
                 if (!selectedDate) return;

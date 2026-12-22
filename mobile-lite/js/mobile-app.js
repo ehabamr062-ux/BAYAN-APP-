@@ -3,7 +3,7 @@
 //  Hot-Update & High-Resilience Cloud Sync Pipeline 🚀
 // ============================================================
 
-window.MOBILE_APP_VERSION = '1.0.5';
+window.MOBILE_APP_VERSION = '1.0.6';
 window._mobileSWReg = null;
 
 const firebaseConfig = {
@@ -29,10 +29,11 @@ window.MobileState = {
     isOnline: navigator.onLine,
     selectedDirection: 'top', // 'top' (وارد) or 'bottom' (مصروف)
     selectedPayment: 'cash',
-    theme: localStorage.getItem('mobile_theme') || 'dark'
+    theme: localStorage.getItem('mobile_theme') || 'light'
 };
 
 let db = null;
+window.getMobileFirestoreDb = function () { return db; };
 
 // Initialize Firebase
 try {
@@ -300,6 +301,7 @@ window.submitSerialLogin = async function() {
         showToast('✅ تم تسجيل الدخول بنجاح بالسيريال!', 'success');
         startCloudSync();
         loadDateRecords();
+        if (window.BayanWarehouseUI) window.BayanWarehouseUI.onSerialChanged(serial);
     } catch(err) {
         console.error(err);
         showToast('⚠️ تعذر تسجيل الدخول، يرجى المحاولة ثانية', 'error');
@@ -328,6 +330,7 @@ window.logoutSerial = async function() {
     localStorage.removeItem('app_auth_serial');
     clearLocalAccountingCache();
     window.MobileState.serial = '';
+    if (window.BayanWarehouseUI) window.BayanWarehouseUI.onLogout();
     
     checkSerialAuth();
     showToast('ℹ️ تم تسجيل الخروج وتفريغ الجلسة بنجاح');
@@ -2150,6 +2153,9 @@ function isCashierMode() {
 
 function applyCashierModeUI() {
     document.body.classList.toggle('cashier-mode', isCashierMode());
+    if (window.BayanWarehouseUI && typeof window.BayanWarehouseUI.onCashierModeChanged === 'function') {
+        window.BayanWarehouseUI.onCashierModeChanged();
+    }
 }
 
 async function hashCashierPin(pin) {
@@ -2736,12 +2742,19 @@ window.forceCloudResync = async function() {
     showToast('⚡ جاري إعادة المزامنة السحابية...', 'info');
     startCloudSync();
     const synced = await flushPendingOps();
+    let whSynced = true;
+    if (window.BayanWarehouseUI && typeof window.BayanWarehouseUI.getClient === 'function') {
+        const whClient = window.BayanWarehouseUI.getClient();
+        whClient.start(window.MobileState.serial);
+        whSynced = await whClient.flushQueue();
+    }
     loadDateRecords();
+    const allOk = synced && whSynced;
     showToast(
-        synced
-            ? '✅ تمت المزامنة السحابية بنجاح!'
+        allOk
+            ? '✅ تمت المزامنة السحابية لليومية والمخزن بنجاح!'
             : '⚠️ توجد عمليات محفوظة على الموبايل لم تتم مزامنتها بعد، تأكد من الإنترنت',
-        synced ? 'success' : 'error'
+        allOk ? 'success' : 'error'
     );
 };
 

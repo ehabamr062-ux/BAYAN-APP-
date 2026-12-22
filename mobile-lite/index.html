@@ -22,7 +22,8 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="css/mobile-style.css?v=1.0.5">
+    <link rel="stylesheet" href="css/mobile-style.css?v=1.0.6">
+    <link rel="stylesheet" href="css/warehouse.css?v=1.0.6">
 </head>
 <body>
 
@@ -66,6 +67,7 @@
             </div>
         </header>
 
+        <div id="mobile-home-view">
         <!-- Date Strip & Quick Filter -->
         <div class="date-strip-container">
             <div class="date-label-wrap">
@@ -192,6 +194,11 @@
         <div id="transactions-feed" class="transactions-feed-list">
             <!-- Dynamically populated by mobile-app.js -->
         </div>
+
+        </div><!-- /#mobile-home-view -->
+
+        <!-- «مخزني» Warehouse Tab View (Items, Movements, Reports, Live Dashboard) -->
+        <div id="mobile-warehouse-view" class="wh-view" style="display: none;"></div>
 
     </div>
 
@@ -676,11 +683,11 @@
                         <div style="font-size: 12.5px; color: var(--text-secondary); line-height: 1.7;">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
                                 <strong style="color: var(--text-primary); font-size: 13.5px;">تطبيق بيان لايت (Bayan Mobile Lite)</strong>
-                                <span style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px;">v1.0.5</span>
+                                <span style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px;">v1.0.6</span>
                             </div>
-                            <div>الإصدار: <strong style="color: var(--text-primary);">v1.0.5</strong> • الإصدار المستقر (PWA Cloud Edition) 🚀</div>
+                            <div>الإصدار: <strong style="color: var(--text-primary);">v1.0.6</strong> • الإصدار المستقر + نظام مخزني 🚀</div>
                             <div>الربط السحابي: Firebase Firestore Live Realtime ⚡</div>
-                            <div style="margin-top: 8px; color: var(--text-muted); font-size: 11.5px; border-top: 1px solid var(--border-glass); padding-top: 8px;">نظام محاسبي ذكي مصمم خصيصاً لمتابعة وإدارة المبيعات والمصروفات اليومية للهواتف الذكية.</div>
+                            <div style="margin-top: 8px; color: var(--text-muted); font-size: 11.5px; border-top: 1px solid var(--border-glass); padding-top: 8px;">نظام محاسبي ذكي مصمم خصيصاً لمتابعة وإدارة المبيعات والمصروفات اليومية والمخزن للهواتف الذكية.</div>
                             
                             <button type="button" onclick="window.checkMobileUpdateManual()" style="margin-top: 12px; width: 100%; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.4); color: #38bdf8; padding: 10px; border-radius: 12px; font-weight: 800; font-size: 12.5px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; font-family: inherit;">
                                 <i class="fa-solid fa-arrows-rotate"></i>
@@ -763,9 +770,13 @@
 
     <!-- Bottom Navigation Bar -->
     <nav class="bottom-nav-bar">
-        <a class="nav-item active" onclick="window.scrollTo({top: 0, behavior: 'smooth'})">
+        <a class="nav-item active" id="nav-item-home" onclick="window.BayanWarehouseUI ? window.BayanWarehouseUI.switchMainTab('home') : window.scrollTo({top: 0, behavior: 'smooth'})">
             <i class="fa-solid fa-house"></i>
             <span>الرئيسية</span>
+        </a>
+        <a class="nav-item" id="nav-item-warehouse" onclick="window.BayanWarehouseUI && window.BayanWarehouseUI.switchMainTab('warehouse')">
+            <i class="fa-solid fa-warehouse" style="color: #10b981;"></i>
+            <span>مخزني</span>
         </a>
         <a class="nav-item" onclick="window.openAddSheet('bottom')">
             <i class="fa-solid fa-circle-plus" style="color: #3b82f6; font-size: 22px;"></i>
@@ -791,9 +802,12 @@
     <!-- QR Code Scanner Engine (Offline Fallback) -->
     <script src="js/jsqr.min.js"></script>
 
-    <!-- Mobile Application Script -->
-    <script src="js/sync-core.js?v=1.0.5"></script>
-    <script src="js/mobile-app.js?v=1.0.5"></script>
+    <!-- Mobile Application Scripts -->
+    <script src="js/sync-core.js?v=1.0.6"></script>
+    <script src="js/mobile-app.js?v=1.0.6"></script>
+    <script src="js/warehouse-core.js?v=1.0.6"></script>
+    <script src="js/warehouse-sync.js?v=1.0.6"></script>
+    <script src="js/warehouse-ui.js?v=1.0.6"></script>
 
 </body>
 </html>

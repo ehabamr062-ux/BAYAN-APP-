@@ -35,6 +35,27 @@ service cloud.firestore {
         allow get, create, update: if serial.size() >= 3;
         allow delete: if false;
       }
+
+      // مخزني: أصناف المخزن (حذف ناعم عبر deleted=true، ممنوع المسح الفعلي)
+      match /warehouse_items/{itemId} {
+        allow get, list: if serial.size() >= 3;
+        allow create, update: if serial.size() >= 3
+          && request.resource.data.name is string
+          && request.resource.data.quantity is number
+          && request.resource.data.quantity >= 0;
+        allow delete: if false;
+      }
+
+      // مخزني: سجل حركات الدخول والخروج والتسوية (إضافة فقط، ممنوع التعديل أو المسح)
+      match /warehouse_movements/{moveId} {
+        allow get, list: if serial.size() >= 3;
+        allow create: if serial.size() >= 3
+          && request.resource.data.itemId is string
+          && request.resource.data.type in ['in', 'out', 'adjust']
+          && request.resource.data.quantity is number
+          && request.resource.data.quantity >= 0;
+        allow update, delete: if false;
+      }
     }
 
     // أي مسار آخر مرفوض

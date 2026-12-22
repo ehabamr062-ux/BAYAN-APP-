@@ -1,11 +1,11 @@
 // ============================================================
 //  Service Worker - تطبيق بيان المحاسبي (Bayan POS Pro)
-//  النسخة الموحدة الرسمية: v6.0.2 (تحديث شامل وربط فوري 🚀)
+//  النسخة الموحدة الرسمية: v6.0.3 (نظام مخزني والمزامنة الآمنة 🚀)
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-pro-v602';
-const STATIC_CACHE = 'bayan-pos-pro-static-v602';
-const DYNAMIC_CACHE = 'bayan-pos-pro-dynamic-v602';
+const CACHE_NAME = 'bayan-pos-pro-v603';
+const STATIC_CACHE = 'bayan-pos-pro-static-v603';
+const DYNAMIC_CACHE = 'bayan-pos-pro-dynamic-v603';
 
 // الملفات الأساسية التي يجب تخزينها مسبقاً
 const STATIC_FILES = [
@@ -27,6 +27,7 @@ const STATIC_FILES = [
     './css/components/calculator.css',
     './css/components/notifications.css',
     './css/components/print.css',
+    './css/components/warehouse-desktop.css',
     './css/main.css',
     './css/theme.css',
     './css/animations.css',
@@ -37,8 +38,12 @@ const STATIC_FILES = [
     './js/core/init.js',
     './js/modules/inventories.js',
     './js/modules/pos.js',
+    './js/modules/warehouse-desktop.js',
     './js/services/cloud-sync.js',
     './js/services/notifications.js',
+    './mobile-lite/js/sync-core.js',
+    './mobile-lite/js/warehouse-core.js',
+    './mobile-lite/js/warehouse-sync.js',
     './js/bayan-ai/utils.js',
     './js/bayan-ai/database.js',
     './js/bayan-ai/cache.js',
