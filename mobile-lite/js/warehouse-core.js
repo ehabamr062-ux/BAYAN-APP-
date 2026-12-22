@@ -111,9 +111,16 @@
             unit: unit,
             quantity: quantity,
             minStock: minStock,
-            sellPrice: toOptionalPrice(input && input.sellPrice),
+            wholesalePrice: toOptionalPrice(input && input.wholesalePrice),
+            retailPrice: toOptionalPrice(input && input.retailPrice),
+            sellPrice: toOptionalPrice(input && input.sellPrice) !== null
+                ? toOptionalPrice(input && input.sellPrice)
+                : (toOptionalPrice(input && input.retailPrice) !== null
+                    ? toOptionalPrice(input && input.retailPrice)
+                    : toOptionalPrice(input && input.wholesalePrice)),
             costPrice: toOptionalPrice(input && input.costPrice),
             photoData: typeof (input && input.photoData) === 'string' ? input.photoData : '',
+            barcode: String((input && input.barcode) || '').trim(),
             deleted: Boolean(input && input.deleted),
             deletedAt: (input && input.deletedAt) || null,
             deletedBy: (input && input.deletedBy) || null,
@@ -397,7 +404,10 @@
         if (cleanQuery) {
             var words = cleanQuery.split(' ').filter(Boolean);
             list = list.filter(function (item) {
-                var hay = normalizeArabic((item.name || '') + ' ' + (item.unit || ''));
+                // Index: normalizedName is stored on the item, so search does
+                // not re-normalize every name on every keystroke.
+                var hay = (item.normalizedName || normalizeArabic(item.name || '')) +
+                    ' ' + normalizeArabic(item.unit || '') + ' ' + String(item.barcode || '');
                 return words.every(function (w) { return hay.indexOf(w) !== -1; });
             });
         }
@@ -638,6 +648,83 @@
         }) || null;
     }
 
+
+    // Parse a quick-add CSV (Excel "Save As CSV" works). Header row optional.
+    // Columns: name, quantity, cost, wholesale, retail, barcode
+    // Arabic headers (الاسم/الكمية/التكلفة/الجملة/القطاعي/الباركود) are understood.
+    function parseQuickCsv(text) {
+        var raw = String(text || '').replace(/^﻿/, '');
+        var lines = raw.split(/\r?\n/).filter(function (l) { return l.trim(); });
+        if (lines.length === 0) return [];
+        var delim = lines[0].indexOf(';') !== -1 && lines[0].indexOf(',') === -1 ? ';' : ',';
+        function splitLine(line) {
+            var out = [], cur = '', inQ = false;
+            for (var i = 0; i < line.length; i++) {
+                var ch = line[i];
+                if (ch === '"') {
+                    if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+                    else inQ = !inQ;
+                } else if (ch === delim && !inQ) { out.push(cur); cur = ''; }
+                else cur += ch;
+            }
+            out.push(cur);
+            return out.map(function (c) { return c.trim(); });
+        }
+        var headerMap = {
+            'الاسم': 'name', 'اسم الصنف': 'name', 'name': 'name',
+            'الكمية': 'quantity', 'quantity': 'quantity', 'qty': 'quantity',
+            'التكلفة': 'costPrice', 'سعر التكلفة': 'costPrice', 'cost': 'costPrice',
+            'الجملة': 'wholesalePrice', 'سعر الجملة': 'wholesalePrice', 'wholesale': 'wholesalePrice',
+            'القطاعي': 'retailPrice', 'التجزئة': 'retailPrice', 'سعر القطاعي': 'retailPrice', 'retail': 'retailPrice',
+            'الباركود': 'barcode', 'barcode': 'barcode'
+        };
+        var first = splitLine(lines[0]);
+        var cols = null;
+        var isHeader = first.some(function (c) { return headerMap[c.toLowerCase()] || headerMap[c]; });
+        if (isHeader) {
+            cols = first.map(function (c) { return headerMap[c] || headerMap[c.toLowerCase()] || null; });
+            lines = lines.slice(1);
+        } else {
+            cols = ['name', 'quantity', 'costPrice', 'wholesalePrice', 'retailPrice', 'barcode'];
+        }
+        return lines.map(function (line) {
+            var cells = splitLine(line);
+            var row = { name: '', quantity: '', costPrice: '', wholesalePrice: '', retailPrice: '', barcode: '', photoData: '' };
+            cols.forEach(function (field, i) {
+                if (field && cells[i] !== undefined) row[field] = toAsciiDigits(cells[i]);
+            });
+            return row;
+        }).filter(function (r) { return r.name; });
+    }
+
+    function csvCell(v) {
+        var str = v === null || v === undefined ? '' : String(v);
+        return /[",\n]/.test(str) ? '"' + str.replace(/"/g, '""') + '"' : str;
+    }
+
+    function itemsToCsv(items) {
+        var head = ['اسم الصنف', 'الباركود', 'الوحدة', 'الرصيد', 'سعر التكلفة', 'سعر الجملة', 'سعر القطاعي'];
+        var rows = (items || []).filter(function (i) { return i && !i.deleted; }).map(function (i) {
+            return [i.name, i.barcode || '', i.unit, i.quantity,
+                i.costPrice == null ? '' : i.costPrice,
+                i.wholesalePrice == null ? '' : i.wholesalePrice,
+                i.retailPrice == null ? (i.sellPrice == null ? '' : i.sellPrice) : i.retailPrice]
+                .map(csvCell).join(',');
+        });
+        return '﻿' + head.join(',') + '\n' + rows.join('\n');
+    }
+
+    function movementsToCsv(movements) {
+        var typeLabel = { in: 'وارد', out: 'سحب', adjust: 'تسوية جرد' };
+        var head = ['الوقت', 'الصنف', 'النوع', 'الكمية', 'الرصيد بعد', 'مين', 'ملاحظة', 'الجهاز'];
+        var rows = (movements || []).map(function (m) {
+            return [m.timestamp, m.itemName, typeLabel[m.type] || m.type, m.quantity,
+                m.afterQty, m.actor || '', m.note || '', m.device || '']
+                .map(csvCell).join(',');
+        });
+        return '﻿' + head.join(',') + '\n' + rows.join('\n');
+    }
+
     var api = {
         DEFAULT_MIN_STOCK: DEFAULT_MIN_STOCK,
         toAsciiDigits: toAsciiDigits,
@@ -658,7 +745,10 @@
         filterMovements: filterMovements,
         buildPeriodReport: buildPeriodReport,
         parseQuickWarehouseMessage: parseQuickWarehouseMessage,
-        findItemByNormalizedName: findItemByNormalizedName
+        findItemByNormalizedName: findItemByNormalizedName,
+        parseQuickCsv: parseQuickCsv,
+        itemsToCsv: itemsToCsv,
+        movementsToCsv: movementsToCsv
     };
 
     if (typeof module !== 'undefined' && module.exports) {

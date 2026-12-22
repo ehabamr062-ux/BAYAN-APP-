@@ -8,10 +8,11 @@
 
     var uiState = {
         activeMainTab: 'home', // 'home' | 'warehouse'
-        activeSubTab: 'items', // 'items' | 'withdrawals'
+        activeSubTab: 'items', // 'items' | 'withdrawals' | 'photos'
         searchQuery: '',
         sortBy: 'alpha',       // 'alpha' | 'low_stock'
         stockFilter: 'all',    // 'all' | 'low' | 'out'
+        itemsLimit: 120,
         moveItemId: null,
         syncState: {
             items: [],
@@ -99,6 +100,9 @@
                 notify('⚠️ تنبيه مزامنة المخزن: ' + (conflict.message || 'تعارض مع جهاز تاني'), 'error');
             }
         });
+        if (global.BayanWarehousePhotos) {
+            global.BayanWarehousePhotos.attach('mobile', syncClient, notify, renderWarehouseView);
+        }
         return syncClient;
     }
 
@@ -144,7 +148,7 @@
     }
 
     function setSubTab(sub) {
-        uiState.activeSubTab = sub === 'withdrawals' ? 'withdrawals' : 'items';
+        uiState.activeSubTab = (sub === 'withdrawals' || sub === 'photos') ? sub : 'items';
         renderWarehouseView();
     }
 
@@ -174,16 +178,23 @@
             '<div class="wh-kpi-card red" style="padding:10px;"><div class="wh-kpi-label" style="font-size:11px;">مسحوب اليوم</div><div class="wh-kpi-val" style="font-size:17px;">' + fmtNum(rep.todayOut) + '</div></div>' +
             '</div>';
 
-        // Clean 2-tab switcher (Items | Today's Withdrawals)
-        html += '<div class="wh-subtabs" style="grid-template-columns:1fr 1fr;">' +
+        // 3-tab switcher (Items | Withdrawals | Photos)
+        html += '<div class="wh-subtabs" style="grid-template-columns:1fr 1fr 1fr;">' +
             '<button type="button" class="wh-subtab-btn ' + (uiState.activeSubTab === 'items' ? 'active' : '') + '" onclick="window.BayanWarehouseUI.setSubTab(\'items\')">' +
             '<i class="fa-solid fa-boxes-stacked"></i><span>الأصناف والسحب</span></button>' +
             '<button type="button" class="wh-subtab-btn ' + (uiState.activeSubTab === 'withdrawals' ? 'active' : '') + '" onclick="window.BayanWarehouseUI.setSubTab(\'withdrawals\')">' +
             '<i class="fa-solid fa-clock-rotate-left"></i><span>سجل السحب</span></button>' +
+            '<button type="button" class="wh-subtab-btn ' + (uiState.activeSubTab === 'photos' ? 'active' : '') + '" onclick="window.BayanWarehouseUI.setSubTab(\'photos\')">' +
+            '<i class="fa-solid fa-images"></i><span>الصور</span></button>' +
             '</div>';
 
         if (uiState.activeSubTab === 'items') {
             html += renderItemsTab(st);
+        } else if (uiState.activeSubTab === 'photos') {
+            initClient().ensurePhotos();
+            html += global.BayanWarehousePhotos
+                ? global.BayanWarehousePhotos.render('mobile', st.photos)
+                : '<div class="wh-empty">الصور غير متاحة دلوقتي</div>';
         } else {
             html += renderWithdrawalsTab(st);
         }
@@ -203,6 +214,7 @@
             '    <input type="text" id="wh-search-input" class="wh-search-input" placeholder="دوّر على صنف بالاسم..." value="' + esc(uiState.searchQuery) + '" oninput="window.BayanWarehouseUI.onSearchInput(this.value)">' +
             (uiState.searchQuery ? '<button type="button" class="wh-search-clear" onclick="window.BayanWarehouseUI.clearSearch()">×</button>' : '') +
             '  </div>' +
+            '<button type="button" class="wh-sort-btn" title="امسح باركود بالكاميرا" onclick="window.BayanWarehouseUI.scanBarcode()"><i class="fa-solid fa-barcode"></i><span>باركود</span></button>' +
             '</div>' +
             '<div class="wh-filter-bar">' +
             '  <div class="wh-chip-group">' +
@@ -225,7 +237,7 @@
                     : 'مفيش أصناف مطابقة للبحث ده') +
                 '</div>';
         } else {
-            filtered.forEach(function (item) {
+            filtered.slice(0, uiState.itemsLimit).forEach(function (item) {
                 var status = core().getStockStatus(item);
                 var badgeText = status === 'out'
                     ? 'خلصان (0 ' + esc(item.unit) + ')'
@@ -234,12 +246,19 @@
                         : fmtNum(item.quantity) + ' ' + esc(item.unit));
 
                 var thumbHtml = item.photoData
-                    ? '<img src="' + esc(item.photoData) + '" alt="' + esc(item.name) + '">'
+                    ? '<img loading="lazy" src="' + esc(item.photoData) + '" alt="' + esc(item.name) + '">'
                     : '<i class="fa-solid fa-box"></i>';
 
-                var sellTag = (item.sellPrice !== null && item.sellPrice !== undefined)
-                    ? '<span class="wh-price-tag">السعر: ' + fmtNum(item.sellPrice) + ' ج.م</span>'
-                    : '';
+                var sellTag = '';
+                if (item.wholesalePrice !== null && item.wholesalePrice !== undefined) {
+                    sellTag += '<span class="wh-price-tag">جملة: ' + fmtNum(item.wholesalePrice) + ' ج.م</span>';
+                }
+                if (item.retailPrice !== null && item.retailPrice !== undefined) {
+                    sellTag += '<span class="wh-price-tag">قطاعي: ' + fmtNum(item.retailPrice) + ' ج.م</span>';
+                }
+                if (!sellTag && item.sellPrice !== null && item.sellPrice !== undefined) {
+                    sellTag = '<span class="wh-price-tag">السعر: ' + fmtNum(item.sellPrice) + ' ج.م</span>';
+                }
 
                 var isZero = Number(item.quantity || 0) <= 0;
                 html += '<div class="wh-item-card status-' + status + '">' +
@@ -260,10 +279,15 @@
                     '</button>' +
                     '</div>';
             });
+            if (filtered.length > uiState.itemsLimit) {
+                html += '<button type="button" class="wh-act-btn" style="width:100%;" onclick="window.BayanWarehouseUI.showMoreItems()">عرض المزيد (' + (filtered.length - uiState.itemsLimit) + ' صنف كمان)</button>';
+            }
         }
         html += '</div>';
         return html;
     }
+
+    function showMoreItems() { uiState.itemsLimit += 120; renderWarehouseView(); }
 
     function renderWithdrawalsTab(st) {
         var outs = st.movements.filter(function (m) { return m && m.type === 'out'; }).slice(0, 40);
@@ -411,8 +435,70 @@
         document.getElementById('wh-photo-lightbox').classList.add('active');
     }
 
+    var searchTimer = null;
+
+    async function scanBarcode() {
+        if (!('BarcodeDetector' in global) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            notify('⚠️ مسح الباركود مش متاح على الجهاز/المتصفح ده — اكتب الباركود في البحث', 'error');
+            return;
+        }
+        var overlay = document.createElement('div');
+        overlay.style.cssText = 'position:fixed;inset:0;background:#000;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;';
+        overlay.innerHTML = '<video autoplay playsinline style="max-width:94vw;max-height:72vh;border-radius:14px;"></video>' +
+            '<div style="color:#fff;font-weight:800;">وجّه الكاميرا على الباركود</div>' +
+            '<button type="button" style="padding:10px 26px;border-radius:12px;border:none;font-weight:900;">إلغاء</button>';
+        document.body.appendChild(overlay);
+        var stream = null;
+        var stopped = false;
+        function stop() {
+            stopped = true;
+            if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+            overlay.remove();
+        }
+        overlay.querySelector('button').onclick = stop;
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+            var video = overlay.querySelector('video');
+            video.srcObject = stream;
+            var detector = new global.BarcodeDetector();
+            var tick = async function () {
+                if (stopped) return;
+                try {
+                    var codes = await detector.detect(video);
+                    if (codes && codes.length && codes[0].rawValue) {
+                        var code = String(codes[0].rawValue).trim();
+                        stop();
+                        var item = uiState.syncState.items.find(function (it) {
+                            return String(it.barcode || '') === code;
+                        });
+                        if (item) {
+                            notify('✅ لقيت الصنف: ' + item.name, 'success');
+                            openWithdrawModal(item.id);
+                        } else {
+                            uiState.searchQuery = code;
+                            renderWarehouseView();
+                            notify('⚠️ الباركود ده مش مربوط بصنف في المخزن', 'error');
+                        }
+                        return;
+                    }
+                } catch (e) {}
+                setTimeout(tick, 350);
+            };
+            tick();
+        } catch (err) {
+            stop();
+            notify('⚠️ تعذر فتح الكاميرا — اسمح للمتصفح باستخدامها', 'error');
+        }
+    }
+
     function onSearchInput(val) {
         uiState.searchQuery = val || '';
+        uiState.itemsLimit = 120;
+        if (searchTimer) clearTimeout(searchTimer);
+        searchTimer = setTimeout(function () { applySearchInput(); }, 160);
+    }
+
+    function applySearchInput() {
         var listWrap = document.querySelector('#mobile-warehouse-view .wh-items-list');
         if (!listWrap) {
             renderWarehouseView();
@@ -440,6 +526,8 @@
     global.BayanWarehouseUI = {
         switchMainTab: switchMainTab,
         setSubTab: setSubTab,
+        showMoreItems: showMoreItems,
+        scanBarcode: scanBarcode,
         onSearchInput: onSearchInput,
         clearSearch: clearSearch,
         setStockFilter: setStockFilter,

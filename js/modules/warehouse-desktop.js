@@ -8,10 +8,11 @@
 
     var state = {
         isOpen: false,
-        activeTab: 'items', // 'items' | 'withdrawals'
+        activeTab: 'items', // 'items' | 'withdrawals' | 'photos'
         searchQuery: '',
         sortBy: 'alpha',
         stockFilter: 'all',
+        itemsLimit: 120,
         moveItemId: null,
         syncState: {
             items: [],
@@ -131,6 +132,7 @@
             '  <div class="dwh-nav">' +
             '    <button type="button" id="dwh-tab-items" class="dwh-tab-btn active" onclick="window.BayanDesktopWarehouse.setTab(\'items\')">📦 الأصناف والسحب</button>' +
             '    <button type="button" id="dwh-tab-withdrawals" class="dwh-tab-btn" onclick="window.BayanDesktopWarehouse.setTab(\'withdrawals\')">📋 سجل السحب</button>' +
+            '    <button type="button" id="dwh-tab-photos" class="dwh-tab-btn" onclick="window.BayanDesktopWarehouse.setTab(\'photos\')">🖼️ الصور</button>' +
             '  </div>' +
             '  <div id="dwh-body" class="dwh-body"></div>' +
             '</div>' +
@@ -166,6 +168,9 @@
         }
         ensureOverlayDom();
         var client = initClient();
+        if (global.BayanWarehousePhotos && client) {
+            global.BayanWarehousePhotos.attach('desktop', client, notify, render);
+        }
         if (client) client.start(serial);
         state.isOpen = true;
         document.getElementById('desktop-warehouse-workspace').classList.add('active');
@@ -179,7 +184,7 @@
     }
 
     function setTab(tab) {
-        state.activeTab = tab === 'withdrawals' ? 'withdrawals' : 'items';
+        state.activeTab = (tab === 'withdrawals' || tab === 'photos') ? tab : 'items';
         render();
     }
 
@@ -197,7 +202,7 @@
             if (txt) txt.textContent = syncStatus.label;
         }
 
-        ['items', 'withdrawals'].forEach(function (t) {
+        ['items', 'withdrawals', 'photos'].forEach(function (t) {
             var btn = document.getElementById('dwh-tab-' + t);
             if (btn) btn.classList.toggle('active', state.activeTab === t);
         });
@@ -216,7 +221,11 @@
 
         body.innerHTML = summaryHtml + (state.activeTab === 'items'
             ? renderItemsTab(state.syncState)
-            : renderWithdrawalsTab(state.syncState));
+            : (state.activeTab === 'photos'
+                ? (global.BayanWarehousePhotos
+                    ? (initClient().ensurePhotos(), global.BayanWarehousePhotos.render('desktop', state.syncState.photos))
+                    : '<div class="dwh-card">الصور غير متاحة دلوقتي</div>')
+                : renderWithdrawalsTab(state.syncState)));
     }
 
     function renderItemsTab(st) {
@@ -239,15 +248,22 @@
                 (st.items.length === 0 ? 'المخزن فاضي لسه — إضافة الأصناف بتكون من لوحة تحكم البضاعة المستقلة لصاحب المحل' : 'مفيش أصناف مطابقة للبحث ده') +
                 '</div>';
         } else {
-            filtered.forEach(function (item) {
+            filtered.slice(0, state.itemsLimit).forEach(function (item) {
                 var status = core().getStockStatus(item);
                 var badgeText = status === 'out'
                     ? 'خلصان (0 ' + esc(item.unit) + ')'
                     : (status === 'low' ? 'قرب يخلص: ' + fmtNum(item.quantity) + ' ' + esc(item.unit) : fmtNum(item.quantity) + ' ' + esc(item.unit));
                 var thumb = item.photoData ? '<img src="' + esc(item.photoData) + '" alt="">' : '<i class="fa-solid fa-box"></i>';
-                var sellPrice = (item.sellPrice !== null && item.sellPrice !== undefined)
-                    ? '<span>السعر: ' + fmtNum(item.sellPrice) + ' ج.م</span>'
-                    : '';
+                var sellPrice = '';
+                if (item.wholesalePrice !== null && item.wholesalePrice !== undefined) {
+                    sellPrice += '<span>جملة: ' + fmtNum(item.wholesalePrice) + ' ج.م</span>';
+                }
+                if (item.retailPrice !== null && item.retailPrice !== undefined) {
+                    sellPrice += '<span>قطاعي: ' + fmtNum(item.retailPrice) + ' ج.م</span>';
+                }
+                if (!sellPrice && item.sellPrice !== null && item.sellPrice !== undefined) {
+                    sellPrice = '<span>السعر: ' + fmtNum(item.sellPrice) + ' ج.م</span>';
+                }
                 var isZero = Number(item.quantity || 0) <= 0;
 
                 html += '<div class="dwh-item-card status-' + status + '">' +
@@ -270,10 +286,15 @@
                     '</button>' +
                     '</div>';
             });
+            if (filtered.length > state.itemsLimit) {
+                html += '<button type="button" class="dwh-btn" style="grid-column:1/-1;justify-content:center;" onclick="window.BayanDesktopWarehouse.showMoreItems()">عرض المزيد (' + (filtered.length - state.itemsLimit) + ' صنف كمان)</button>';
+            }
         }
         html += '</div>';
         return html;
     }
+
+    function showMoreItems() { state.itemsLimit += 120; render(); }
 
     function renderWithdrawalsTab(st) {
         var outs = st.movements.filter(function (m) { return m && m.type === 'out'; }).slice(0, 60);
@@ -370,6 +391,7 @@
         open: open,
         close: close,
         setTab: setTab,
+        showMoreItems: showMoreItems,
         onSearch: onSearch,
         setFilter: setFilter,
         toggleSort: toggleSort,

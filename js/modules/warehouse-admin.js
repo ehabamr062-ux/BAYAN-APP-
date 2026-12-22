@@ -36,10 +36,14 @@
         unlocked: false,
         serial: '',
         authStep: 'login', // 'login' | 'setup_pin'
-        activeTab: 'items', // 'items' | 'live' | 'reports'
+        activeTab: 'items', // 'items' | 'live' | 'reports' | 'photos' | 'quick'
+        quickRows: [],
+        quickFocus: null,
+        quickSaving: false,
         searchQuery: '',
         sortBy: 'alpha',
         stockFilter: 'all',
+        itemsLimit: 120,
         reportStart: '',
         reportEnd: '',
         logItemId: '',
@@ -318,6 +322,7 @@
             role: 'admin',
             onStateChange: function (st) {
                 state.syncState = st;
+                checkLowStockAlerts(st);
                 if (state.unlocked) renderAdminShell();
             },
             onSyncStatus: function (syncStatus) {
@@ -333,6 +338,9 @@
                 showToast('⚠️ تنبيه مزامنة: ' + (conflict.message || ''), 'error');
             }
         });
+        if (global.BayanWarehousePhotos) {
+            global.BayanWarehousePhotos.attach('admin', syncClient, showToast, renderAdminShell);
+        }
         return syncClient;
     }
 
@@ -382,12 +390,21 @@
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'items' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'items\')"><i class="fa-solid fa-boxes-stacked"></i><span>إدارة الأصناف</span></button>' +
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'live' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'live\')"><i class="fa-solid fa-bolt"></i><span>المتابعة اللحظية</span></button>' +
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'reports' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'reports\')"><i class="fa-solid fa-chart-column"></i><span>التقارير والسجل</span></button>' +
+            '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'photos' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'photos\')"><i class="fa-solid fa-images"></i><span>الصور</span></button>' +
+            '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'quick' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'quick\')"><i class="fa-solid fa-bolt"></i><span>إضافة سريعة</span></button>' +
             '</div>';
 
         if (state.activeTab === 'items') {
             html += renderItemsTab(st);
         } else if (state.activeTab === 'live') {
             html += renderLiveTab(st);
+        } else if (state.activeTab === 'quick') {
+            html += renderQuickTab();
+        } else if (state.activeTab === 'photos') {
+            initAdminSyncClient().ensurePhotos();
+            html += global.BayanWarehousePhotos
+                ? global.BayanWarehousePhotos.render('admin', st.photos)
+                : '<div class="wa-card"><div class="wa-empty">الصور غير متاحة دلوقتي</div></div>';
         } else {
             html += renderReportsTab(st, rep);
         }
@@ -411,6 +428,14 @@
             '  <button type="button" class="wa-btn ' + (state.stockFilter === 'all' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setFilter(\'all\')">الكل (' + st.items.length + ')</button>' +
             '  <button type="button" class="wa-btn ' + (state.stockFilter === 'low' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setFilter(\'low\')">⚠️ ناقص (' + lowCount + ')</button>' +
             '  <button type="button" class="wa-btn ' + (state.stockFilter === 'out' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setFilter(\'out\')">🔴 خلصان (' + outCount + ')</button>' +
+            '</div>' +
+            '<div class="wa-toolbar-row" style="flex-wrap:wrap;">' +
+            '  <button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.exportItemsCsv()">⬇️ تصدير المخزن Excel</button>' +
+            '  <button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.exportMovementsCsv()">⬇️ تصدير الحركات Excel</button>' +
+            '  <button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.printLabels()">🏷️ طباعة ملصقات</button>' +
+            '  <button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.enableLowStockAlerts()">🔔 تنبيه النواقص</button>' +
+            '  <input type="number" id="wa-bulk-pct" class="wa-input" placeholder="نسبة % (مثلًا 10 أو -5)" style="width:170px;">' +
+            '  <button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.applyBulkPrices()">تعديل أسعار الكل بالنسبة</button>' +
             '</div></div>';
 
         html += '<div id="wa-items-grid" class="wa-items-grid">';
@@ -419,14 +444,16 @@
                 (st.items.length === 0 ? 'المخزن فاضي لسه — اضغط «+ صنف جديد» عشان تضيف أول صنف وتسمّع عند التليفون والكمبيوتر' : 'مفيش أصناف مطابقة للبحث ده') +
                 '</div></div>';
         } else {
-            filtered.forEach(function (it) {
+            filtered.slice(0, state.itemsLimit).forEach(function (it) {
                 var status = core().getStockStatus(it);
                 var badge = status === 'out'
                     ? 'خلصان (0 ' + esc(it.unit) + ')'
                     : (status === 'low' ? 'قرب يخلص: ' + fmtNum(it.quantity) + ' ' + esc(it.unit) : fmtNum(it.quantity) + ' ' + esc(it.unit));
-                var thumb = it.photoData ? '<img src="' + esc(it.photoData) + '" alt="">' : '<i class="fa-solid fa-box"></i>';
+                var thumb = it.photoData ? '<img loading="lazy" src="' + esc(it.photoData) + '" alt="">' : '<i class="fa-solid fa-box"></i>';
                 var prices = '';
-                if (it.sellPrice !== null && it.sellPrice !== undefined) prices += '<span>بيع: ' + fmtNum(it.sellPrice) + ' ج.م</span>';
+                if (it.wholesalePrice !== null && it.wholesalePrice !== undefined) prices += '<span>جملة: ' + fmtNum(it.wholesalePrice) + ' ج.م</span>';
+                if (it.retailPrice !== null && it.retailPrice !== undefined) prices += '<span>قطاعي: ' + fmtNum(it.retailPrice) + ' ج.م</span>';
+                if (it.wholesalePrice == null && it.retailPrice == null && it.sellPrice !== null && it.sellPrice !== undefined) prices += '<span>بيع: ' + fmtNum(it.sellPrice) + ' ج.م</span>';
                 if (it.costPrice !== null && it.costPrice !== undefined) prices += '<span>تكلفة: ' + fmtNum(it.costPrice) + ' ج.م</span>';
 
                 html += '<div class="wa-item-card status-' + status + '">' +
@@ -449,10 +476,15 @@
                     '  <button type="button" class="wa-btn danger" title="حذف الصنف" onclick="window.BayanWarehouseAdmin.confirmDeleteItem(\'' + esc(it.id) + '\')"><i class="fa-solid fa-trash"></i></button>' +
                     '</div></div>';
             });
+            if (filtered.length > state.itemsLimit) {
+                html += '<button type="button" class="wa-btn" style="grid-column:1/-1;justify-content:center;" onclick="window.BayanWarehouseAdmin.showMoreItems()">عرض المزيد (' + (filtered.length - state.itemsLimit) + ' صنف كمان)</button>';
+            }
         }
         html += '</div>';
         return html;
     }
+
+    function showMoreItems() { state.itemsLimit += 120; renderAdminShell(); }
 
     function renderLiveTab(st) {
         var alertItems = core().searchItems(st.items, '', 'low_stock', 'low');
@@ -830,6 +862,352 @@
         document.getElementById('wa-lightbox').classList.add('active');
     }
 
+
+    // ------------------------------------------------------------
+    // Quick Add («إضافة سريعة»): many items at once, owner admin only.
+    // Required per row: name + quantity (>= 0) + cost price.
+    // Optional: photo, wholesale price, retail price.
+    // ------------------------------------------------------------
+    function emptyQuickRow() {
+        return { name: '', quantity: '', costPrice: '', wholesalePrice: '', retailPrice: '', barcode: '', photoData: '' };
+    }
+
+    function renderQuickTab() {
+        var rows = state.quickRows;
+        var html = '<div class="wa-card" style="padding:16px;">' +
+            '<div style="font-weight:900;font-size:16px;margin-bottom:6px;"><i class="fa-solid fa-bolt"></i> إضافة سريعة للأصناف</div>' +
+            '<div style="font-size:13px;opacity:.8;margin-bottom:12px;">اكتب عدد الأصناف ودوس «اعمل السطور»، وبعدين املأ كل سطر: الاسم والكمية وسعر التكلفة إجباري، والصورة وسعر الجملة وسعر القطاعي اختياري. الكمية ممكن تبقى صفر، بس مش بالسالب. تقدر تملي بالميكروفون وانت واقف على أي خانة.</div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">' +
+            '  <input type="number" id="wa-quick-count" class="wa-input" min="1" max="200" placeholder="عدد الأصناف (مثلًا 50)" style="width:190px;">' +
+            '  <button type="button" class="wa-btn primary" onclick="window.BayanWarehouseAdmin.makeQuickRows()">اعمل السطور</button>' +
+            '  <button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.addQuickRow()">+ سطر زيادة</button>' +
+            '  <button type="button" class="wa-btn" id="wa-quick-mic" onclick="window.BayanWarehouseAdmin.dictateQuick()">🎤 إملاء صوتي</button>' +
+            '  <label class="wa-btn" style="cursor:pointer;">⬆️ استيراد من Excel (CSV)' +
+            '<input type="file" accept=".csv,text/csv" style="display:none;" onchange="window.BayanWarehouseAdmin.onQuickCsv(this)"></label>' +
+            '  <button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.downloadQuickTemplate()">نموذج Excel جاهز</button>' +
+            '</div>';
+
+        if (rows.length === 0) {
+            html += '<div class="wa-empty">لسه مفيش سطور — اكتب العدد اللي عايز تضيفه ودوس «اعمل السطور»</div>';
+        } else {
+            html += '<div style="overflow-x:auto;"><table class="wa-table wa-quick-table"><thead><tr>' +
+                '<th>#</th><th>صورة</th><th>اسم الصنف *</th><th>الكمية *</th><th>سعر التكلفة *</th><th>سعر الجملة</th><th>سعر القطاعي</th><th>الباركود</th><th></th>' +
+                '</tr></thead><tbody>';
+            rows.forEach(function (row, i) {
+                html += '<tr>' +
+                    '<td>' + (i + 1) + '</td>' +
+                    '<td><label class="wa-quick-photo" title="صورة اختيارية">' +
+                    (row.photoData ? '<img src="' + esc(row.photoData) + '" alt="">' : '<i class="fa-solid fa-image"></i>') +
+                    '<input type="file" accept="image/*" style="display:none;" onchange="window.BayanWarehouseAdmin.onQuickPhoto(' + i + ', this)">' +
+                    '</label></td>' +
+                    '<td><input type="text" class="wa-input" placeholder="اسم الصنف" value="' + esc(row.name) + '" ' +
+                    'oninput="window.BayanWarehouseAdmin.onQuickInput(' + i + ', \'name\', this.value)" ' +
+                    'onfocus="window.BayanWarehouseAdmin.onQuickFocus(' + i + ', \'name\')"></td>' +
+                    '<td><input type="number" class="wa-input" min="0" step="any" placeholder="0" value="' + esc(row.quantity) + '" ' +
+                    'oninput="window.BayanWarehouseAdmin.onQuickInput(' + i + ', \'quantity\', this.value)" ' +
+                    'onfocus="window.BayanWarehouseAdmin.onQuickFocus(' + i + ', \'quantity\')"></td>' +
+                    '<td><input type="number" class="wa-input" min="0" step="any" placeholder="التكلفة" value="' + esc(row.costPrice) + '" ' +
+                    'oninput="window.BayanWarehouseAdmin.onQuickInput(' + i + ', \'costPrice\', this.value)" ' +
+                    'onfocus="window.BayanWarehouseAdmin.onQuickFocus(' + i + ', \'costPrice\')"></td>' +
+                    '<td><input type="number" class="wa-input" min="0" step="any" placeholder="اختياري" value="' + esc(row.wholesalePrice) + '" ' +
+                    'oninput="window.BayanWarehouseAdmin.onQuickInput(' + i + ', \'wholesalePrice\', this.value)" ' +
+                    'onfocus="window.BayanWarehouseAdmin.onQuickFocus(' + i + ', \'wholesalePrice\')"></td>' +
+                    '<td><input type="number" class="wa-input" min="0" step="any" placeholder="اختياري" value="' + esc(row.retailPrice) + '" ' +
+                    'oninput="window.BayanWarehouseAdmin.onQuickInput(' + i + ', \'retailPrice\', this.value)" ' +
+                    'onfocus="window.BayanWarehouseAdmin.onQuickFocus(' + i + ', \'retailPrice\')"></td>' +
+                    '<td><input type="text" class="wa-input" placeholder="اختياري" value="' + esc(row.barcode || '') + '" ' +
+                    'oninput="window.BayanWarehouseAdmin.onQuickInput(' + i + ', \'barcode\', this.value)"></td>' +
+                    '<td><button type="button" class="wa-btn danger" title="شيل السطر" onclick="window.BayanWarehouseAdmin.removeQuickRow(' + i + ')">✕</button></td>' +
+                    '</tr>';
+            });
+            html += '</tbody></table></div>' +
+                '<button type="button" class="wa-btn primary wa-btn-full" style="margin-top:14px;padding:13px;" ' +
+                (state.quickSaving ? 'disabled' : '') +
+                ' onclick="window.BayanWarehouseAdmin.saveQuickRows()">' +
+                (state.quickSaving ? 'جاري الحفظ...' : '✅ احفظ الكل مرة واحدة') + '</button>';
+        }
+        html += '</div>';
+        return html;
+    }
+
+    function makeQuickRows() {
+        var inp = document.getElementById('wa-quick-count');
+        var count = Math.floor(Number(inp && inp.value));
+        if (!Number.isFinite(count) || count < 1) {
+            showToast('⚠️ اكتب عدد الأصناف الأول (من 1 لـ200)', 'error');
+            return;
+        }
+        if (count > 200) count = 200;
+        state.quickRows = [];
+        for (var i = 0; i < count; i++) state.quickRows.push(emptyQuickRow());
+        renderAdminShell();
+        var first = document.querySelector('.wa-quick-table tbody tr td:nth-child(3) input');
+        if (first) first.focus();
+    }
+
+    function addQuickRow() {
+        state.quickRows.push(emptyQuickRow());
+        renderAdminShell();
+    }
+
+    function removeQuickRow(i) {
+        state.quickRows.splice(i, 1);
+        renderAdminShell();
+    }
+
+    function onQuickInput(i, field, value) {
+        if (state.quickRows[i]) state.quickRows[i][field] = value;
+    }
+
+    function onQuickFocus(i, field) {
+        state.quickFocus = { index: i, field: field };
+    }
+
+    async function onQuickPhoto(i, input) {
+        var file = input && input.files && input.files[0];
+        if (!file || !state.quickRows[i]) return;
+        try {
+            state.quickRows[i].photoData = await global.BayanWarehouseSync.compressImageFile(file);
+            renderAdminShell();
+        } catch (err) {
+            showToast('❌ تعذر تجهيز الصورة', 'error');
+        }
+    }
+
+    function dictateQuick() {
+        var SR = global.SpeechRecognition || global.webkitSpeechRecognition;
+        if (!SR) {
+            showToast('⚠️ الميكروفون مش متاح في المتصفح ده — جرّب كروم', 'error');
+            return;
+        }
+        if (!state.quickFocus || !state.quickRows[state.quickFocus.index]) {
+            showToast('⚠️ دوس على الخانة اللي عايز تمليها الأول، وبعدين دوس الميكروفون', 'error');
+            return;
+        }
+        var target = state.quickFocus;
+        var rec = new SR();
+        rec.lang = 'ar-EG';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        var micBtn = document.getElementById('wa-quick-mic');
+        if (micBtn) micBtn.textContent = '🔴 بسمعك... اتكلم';
+        rec.onresult = function (ev) {
+            var text = '';
+            try { text = ev.results[0][0].transcript || ''; } catch (e) {}
+            text = String(text).trim();
+            if (!text) return;
+            var row = state.quickRows[target.index];
+            if (!row) return;
+            if (target.field === 'name') {
+                row.name = text;
+            } else {
+                var digits = text.replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); })
+                    .replace(/[^0-9.]/g, '');
+                if (digits) row[target.field] = digits;
+            }
+            renderAdminShell();
+        };
+        rec.onerror = function () {
+            if (micBtn) micBtn.textContent = '🎤 إملاء صوتي';
+            showToast('⚠️ ما سمعتش حاجة — جرّب تاني', 'error');
+        };
+        rec.onend = function () {
+            if (micBtn) micBtn.textContent = '🎤 إملاء صوتي';
+        };
+        try { rec.start(); } catch (e) { showToast('⚠️ تعذر تشغيل الميكروفون', 'error'); }
+    }
+
+    async function saveQuickRows() {
+        if (state.quickSaving) return;
+        var ready = [];
+        var problems = [];
+        state.quickRows.forEach(function (row, i) {
+            var hasAny = row.name.trim() || row.quantity !== '' || row.costPrice !== '' ||
+                row.wholesalePrice !== '' || row.retailPrice !== '' || row.photoData;
+            if (!hasAny) return; // empty row: skip silently
+            var qty = Number(row.quantity);
+            var cost = Number(row.costPrice);
+            if (!row.name.trim()) { problems.push('سطر ' + (i + 1) + ': الاسم فاضي'); return; }
+            if (row.quantity === '' || !Number.isFinite(qty)) { problems.push('سطر ' + (i + 1) + ' (' + row.name.trim() + '): الكمية إجبارية'); return; }
+            if (qty < 0) { problems.push('سطر ' + (i + 1) + ' (' + row.name.trim() + '): الكمية مش ممكن تبقى بالسالب'); return; }
+            if (row.costPrice === '' || !Number.isFinite(cost) || cost < 0) { problems.push('سطر ' + (i + 1) + ' (' + row.name.trim() + '): سعر التكلفة إجباري'); return; }
+            var wholesale = row.wholesalePrice === '' ? null : Number(row.wholesalePrice);
+            var retail = row.retailPrice === '' ? null : Number(row.retailPrice);
+            if ((wholesale !== null && (!Number.isFinite(wholesale) || wholesale < 0)) ||
+                (retail !== null && (!Number.isFinite(retail) || retail < 0))) {
+                problems.push('سطر ' + (i + 1) + ' (' + row.name.trim() + '): في سعر غلط');
+                return;
+            }
+            ready.push({
+                rowIndex: i,
+                input: {
+                    name: row.name.trim(), quantity: qty, costPrice: cost,
+                    wholesalePrice: wholesale, retailPrice: retail,
+                    photoData: row.photoData || '', barcode: (row.barcode || '').trim(), unit: 'قطعة'
+                }
+            });
+        });
+        if (problems.length > 0) {
+            showToast('⚠️ ' + problems[0] + (problems.length > 1 ? ' (وفي ' + (problems.length - 1) + ' مشاكل تانية)' : ''), 'error');
+            return;
+        }
+        if (ready.length === 0) {
+            showToast('⚠️ املأ سطر واحد على الأقل الأول', 'error');
+            return;
+        }
+        state.quickSaving = true;
+        renderAdminShell();
+        var res = await initAdminSyncClient().createItemsBatch(
+            ready.map(function (r) { return r.input; }), 'صاحب المحل');
+        state.quickSaving = false;
+        if (!res.ok) {
+            showToast('❌ ' + (res.message || 'تعذر الحفظ'), 'error');
+            renderAdminShell();
+            return;
+        }
+        var skippedIdx = {};
+        (res.skipped || []).forEach(function (sk) {
+            var entry = ready[sk.index];
+            if (entry) skippedIdx[entry.rowIndex] = sk.reason;
+        });
+        state.quickRows = state.quickRows.filter(function (row, i) {
+            return Boolean(skippedIdx[i]);
+        });
+        var skippedCount = Object.keys(skippedIdx).length;
+        showToast('✅ اتضاف ' + res.added + ' صنف' +
+            (res.synced ? ' وسمّع في الموبايل والكمبيوتر' : ' وهيتزامن أول ما النت يرجع') +
+            (skippedCount ? ' — واتساب ' + skippedCount + ' سطر مكرر مكانه' : ''), 'success');
+        renderAdminShell();
+    }
+
+
+    function downloadTextFile(filename, text) {
+        var blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    }
+
+    function exportItemsCsv() {
+        downloadTextFile('مخزني-الأصناف.csv', core().itemsToCsv(state.syncState.items));
+        showToast('✅ نزل ملف المخزن — افتحه في Excel', 'success');
+    }
+
+    function exportMovementsCsv() {
+        downloadTextFile('مخزني-الحركات.csv', core().movementsToCsv(state.syncState.movements));
+        showToast('✅ نزل ملف الحركات — افتحه في Excel', 'success');
+    }
+
+    function downloadQuickTemplate() {
+        downloadTextFile('نموذج-إضافة-سريعة.csv',
+            '﻿اسم الصنف,الكمية,سعر التكلفة,سعر الجملة,سعر القطاعي,الباركود\nمكرونة حوا,79,18,21,25,\n');
+    }
+
+    function onQuickCsv(input) {
+        var file = input && input.files && input.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function (ev) {
+            var rows = core().parseQuickCsv(String(ev.target.result || ''));
+            if (rows.length === 0) {
+                showToast('⚠️ الملف فاضي أو صيغته مش مفهومة — جرّب النموذج الجاهز', 'error');
+                return;
+            }
+            state.quickRows = rows;
+            renderAdminShell();
+            showToast('✅ اتقرأ ' + rows.length + ' صنف من الملف — راجعهم ودوس «احفظ الكل»', 'success');
+        };
+        reader.readAsText(file, 'utf-8');
+        input.value = '';
+    }
+
+    async function applyBulkPrices() {
+        var inp = document.getElementById('wa-bulk-pct');
+        var pct = Number(inp && inp.value);
+        if (!Number.isFinite(pct) || pct === 0) {
+            showToast('⚠️ اكتب النسبة الأول (مثلًا 10 للزيادة أو -5 للتخفيض)', 'error');
+            return;
+        }
+        if (typeof global.confirm === 'function' &&
+            !global.confirm('متأكد؟ أسعار كل الأصناف (تكلفة وجملة وقطاعي) هتتعدل بنسبة ' + pct + '%')) return;
+        var res = await initAdminSyncClient().bulkAdjustPrices(pct);
+        showToast(res.ok
+            ? '✅ اتعدلت أسعار ' + res.updated + ' صنف بنسبة ' + pct + '% وسمّعت في الكل'
+            : '❌ ' + (res.message || 'تعذر التعديل'), res.ok ? 'success' : 'error');
+    }
+
+    function barcodeBarsHtml(code) {
+        var bars = '';
+        var str = String(code || '');
+        for (var i = 0; i < str.length; i++) {
+            var n = str.charCodeAt(i);
+            bars += '<span style="display:inline-block;background:#000;width:' + (1 + (n % 3)) + 'px;height:38px;margin-right:' + (1 + (n % 2)) + 'px;"></span>';
+        }
+        return bars;
+    }
+
+    function printLabels() {
+        var items = state.syncState.items;
+        if (items.length === 0) { showToast('⚠️ المخزن فاضي — مفيش ملصقات', 'error'); return; }
+        var labels = items.map(function (it) {
+            var price = it.retailPrice != null ? it.retailPrice : (it.sellPrice != null ? it.sellPrice : it.wholesalePrice);
+            return '<div style="border:1.5px solid #000;border-radius:8px;padding:10px;text-align:center;page-break-inside:avoid;">' +
+                '<div style="font-weight:900;font-size:15px;">' + esc(it.name) + '</div>' +
+                (price != null ? '<div style="font-weight:900;font-size:19px;margin:4px 0;">' + fmtNum(price) + ' ج.م</div>' : '') +
+                (it.barcode ? '<div style="direction:ltr;">' + barcodeBarsHtml(it.barcode) + '</div>' +
+                    '<div style="font-size:12px;letter-spacing:2px;">' + esc(it.barcode) + '</div>' : '') +
+                '</div>';
+        }).join('');
+        var win = global.open('', '_blank');
+        if (!win) { showToast('⚠️ المتصفح منع فتح نافذة الطباعة', 'error'); return; }
+        win.document.write('<html dir="rtl" lang="ar"><head><title>ملصقات مخزني</title></head>' +
+            '<body style="font-family:sans-serif;"><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;">' +
+            labels + '</div><script>window.onload=function(){window.print();}<\/script></body></html>');
+        win.document.close();
+    }
+
+    var knownLowIds = null;
+    function enableLowStockAlerts() {
+        if (!('Notification' in global)) {
+            showToast('⚠️ الإشعارات مش متاحة في المتصفح ده', 'error');
+            return;
+        }
+        Notification.requestPermission().then(function (perm) {
+            if (perm === 'granted') {
+                knownLowIds = {};
+                state.syncState.items.forEach(function (it) {
+                    var st = core().getStockStatus(it);
+                    if (st === 'low' || st === 'out') knownLowIds[it.id] = true;
+                });
+                showToast('🔔 تنبيه النواقص اشتغل — هيوصلك إشعار أول ما صنف يقرب يخلص وانت فاتح اللوحة', 'success');
+            } else {
+                showToast('⚠️ لازم تسمح بالإشعارات من المتصفح', 'error');
+            }
+        });
+    }
+
+    function checkLowStockAlerts(st) {
+        if (!knownLowIds || !('Notification' in global) || Notification.permission !== 'granted') return;
+        st.items.forEach(function (it) {
+            var status = core().getStockStatus(it);
+            var isLow = status === 'low' || status === 'out';
+            if (isLow && !knownLowIds[it.id]) {
+                knownLowIds[it.id] = true;
+                try {
+                    new Notification('⚠️ مخزني: صنف قرب يخلص', {
+                        body: it.name + ' — الباقي ' + it.quantity + ' ' + it.unit
+                    });
+                } catch (e) {}
+            }
+            if (!isLow) delete knownLowIds[it.id];
+        });
+    }
+
     function initPage() {
         var savedSerial = localStorage.getItem(LS_SERIAL_KEY) || localStorage.getItem('app_auth_serial') || '';
         var serialInput = document.getElementById('wa-login-serial');
@@ -851,6 +1229,7 @@
         submitAuth: submitAuth,
         lockAdmin: lockAdmin,
         setTab: setTab,
+        showMoreItems: showMoreItems,
         setFilter: setFilter,
         toggleSort: toggleSort,
         jumpToAlerts: jumpToAlerts,
@@ -870,6 +1249,21 @@
         openChangePinModal: openChangePinModal,
         closeChangePinModal: closeChangePinModal,
         submitChangePin: submitChangePin,
-        openLightbox: openLightbox
+        openLightbox: openLightbox,
+        makeQuickRows: makeQuickRows,
+        addQuickRow: addQuickRow,
+        removeQuickRow: removeQuickRow,
+        onQuickInput: onQuickInput,
+        onQuickFocus: onQuickFocus,
+        onQuickPhoto: onQuickPhoto,
+        dictateQuick: dictateQuick,
+        saveQuickRows: saveQuickRows,
+        exportItemsCsv: exportItemsCsv,
+        exportMovementsCsv: exportMovementsCsv,
+        downloadQuickTemplate: downloadQuickTemplate,
+        onQuickCsv: onQuickCsv,
+        applyBulkPrices: applyBulkPrices,
+        printLabels: printLabels,
+        enableLowStockAlerts: enableLowStockAlerts
     };
 })(typeof window !== 'undefined' ? window : globalThis);

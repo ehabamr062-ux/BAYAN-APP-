@@ -57,6 +57,17 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
+      // مخزني: معرض الصور المشترك (صور عادية ملهاش علاقة بالأصناف)
+      match /warehouse_photos/{photoId} {
+        allow get, list: if serial.size() >= 3;
+        allow create: if serial.size() >= 3
+          && request.resource.data.photoData is string
+          && request.resource.data.photoData.size() <= 200000;
+        allow update: if serial.size() >= 3
+          && request.resource.data.deleted == true;
+        allow delete: if false;
+      }
+
       // مخزني: إعدادات لوحة التحكم المستقلة (يحفظ SHA-256 hash لرمز PIN فقط)
       match /warehouse_meta/{docId} {
         allow list, delete: if false;

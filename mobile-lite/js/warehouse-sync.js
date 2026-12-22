@@ -3,6 +3,8 @@
 // Data paths (completely isolated from users/{serial}/accounting):
 //   - users/{serial}/warehouse_items/{itemId}
 //   - users/{serial}/warehouse_movements/{moveId}
+//   - users/{serial}/warehouse_photos/{photoId} (shared photo gallery,
+//     unrelated to items; upload/delete allowed from every app)
 (function (global) {
     'use strict';
 
@@ -98,8 +100,10 @@
         var activeSerial = '';
         var unsubItems = null;
         var unsubMovements = null;
+        var unsubPhotos = null;
         var cloudItemsMap = {};
         var cloudMovementsMap = {};
+        var cloudPhotosMap = {};
         var isFlushing = false;
         var isConnected = false;
         var lastError = '';
@@ -143,11 +147,20 @@
                 return (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0);
             });
             safeSetLocalStorage(cacheKey(serial, 'movements'), JSON.stringify(movsList.slice(0, 1000)));
+            var photosList = Object.keys(cloudPhotosMap).map(function (k) { return cloudPhotosMap[k]; });
+            if (!safeSetLocalStorage(cacheKey(serial, 'photos'), JSON.stringify(photosList))) {
+                // Quota fallback: keep photo metadata locally, cloud keeps images
+                var slimPhotos = photosList.map(function (ph) {
+                    return Object.assign({}, ph, { photoData: '' });
+                });
+                safeSetLocalStorage(cacheKey(serial, 'photos'), JSON.stringify(slimPhotos));
+            }
         }
 
         function loadLocalCache(serial) {
             cloudItemsMap = {};
             cloudMovementsMap = {};
+            cloudPhotosMap = {};
             if (!serial) return;
             var cachedItems = safeJsonParse(localStorage.getItem(cacheKey(serial, 'items')) || '[]', []);
             if (Array.isArray(cachedItems)) {
@@ -159,6 +172,12 @@
             if (Array.isArray(cachedMovs)) {
                 cachedMovs.forEach(function (m) {
                     if (m && m.id) cloudMovementsMap[String(m.id)] = m;
+                });
+            }
+            var cachedPhotos = safeJsonParse(localStorage.getItem(cacheKey(serial, 'photos')) || '[]', []);
+            if (Array.isArray(cachedPhotos)) {
+                cachedPhotos.forEach(function (ph) {
+                    if (ph && ph.id) cloudPhotosMap[String(ph.id)] = ph;
                 });
             }
         }
@@ -173,13 +192,35 @@
             movsArr.sort(function (a, b) {
                 return (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0);
             });
+            var photosMap = Object.assign({}, cloudPhotosMap);
+            pending.forEach(function (op) {
+                if (op.opType === 'add_photo' && op.photo && op.photo.id) {
+                    photosMap[String(op.photo.id)] = op.photo;
+                }
+                if (op.opType === 'delete_photo' && photosMap[String(op.photoId)]) {
+                    photosMap[String(op.photoId)] = Object.assign({}, photosMap[String(op.photoId)], { deleted: true });
+                }
+            });
+            var photosArr = Object.keys(photosMap)
+                .map(function (k) { return photosMap[k]; })
+                .filter(function (ph) { return ph && !ph.deleted; });
+            photosArr.sort(function (a, b) {
+                return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
+            });
+            var itemsByName = {};
+            activeItems.forEach(function (it) {
+                itemsByName[it.normalizedName || core.normalizeArabic(it.name)] = it;
+            });
             return {
                 serial: serial,
                 itemsMap: merged.items,
+                itemsByName: itemsByName,
                 items: activeItems,
                 allItems: itemsArr,
                 movementsMap: merged.movements,
                 movements: movsArr,
+                photosMap: photosMap,
+                photos: photosArr,
                 pendingCount: pending.length,
                 syncStatus: computeSyncStatus(pending.length)
             };
@@ -248,6 +289,31 @@
             var userRef = db.collection('users').doc(op.serial);
             var itemsCol = userRef.collection('warehouse_items');
             var movsCol = userRef.collection('warehouse_movements');
+            var photosCol = userRef.collection('warehouse_photos');
+
+            if (op.opType === 'add_photo') {
+                var photoRef = photosCol.doc(op.photo.id);
+                await db.runTransaction(async function (tx) {
+                    var snap = await tx.get(photoRef);
+                    if (!snap.exists) tx.set(photoRef, op.photo);
+                });
+                return { ok: true };
+            }
+
+            if (op.opType === 'delete_photo') {
+                var delPhotoRef = photosCol.doc(op.photoId);
+                await db.runTransaction(async function (tx) {
+                    var snap = await tx.get(delPhotoRef);
+                    var existing = snap.exists ? (snap.data() || {}) : { id: op.photoId };
+                    tx.set(delPhotoRef, Object.assign({}, existing, {
+                        id: op.photoId,
+                        deleted: true,
+                        deletedAt: op.deletedAt,
+                        deletedBy: op.actor || ''
+                    }), { merge: true });
+                });
+                return { ok: true };
+            }
 
             if (op.opType === 'create_item') {
                 var itemRef = itemsCol.doc(op.item.id);
@@ -421,6 +487,10 @@
                 try { unsubMovements(); } catch (e) {}
                 unsubMovements = null;
             }
+            if (unsubPhotos) {
+                try { unsubPhotos(); } catch (e) {}
+                unsubPhotos = null;
+            }
             isConnected = false;
         }
 
@@ -431,6 +501,7 @@
                 activeSerial = '';
                 cloudItemsMap = {};
                 cloudMovementsMap = {};
+                cloudPhotosMap = {};
                 emitState();
                 return;
             }
@@ -478,7 +549,13 @@
                 }
             );
 
-            unsubMovements = userRef.collection('warehouse_movements').onSnapshot(
+            var movsQuery = userRef.collection('warehouse_movements');
+            // Reads saver: only the latest 1000 movements are listened to,
+            // not the whole history, to protect the free daily read quota.
+            if (typeof movsQuery.orderBy === 'function') {
+                try { movsQuery = movsQuery.orderBy('timestamp', 'desc').limit(1000); } catch (e) {}
+            }
+            unsubMovements = movsQuery.onSnapshot(
                 function (snap) {
                     var nextMovs = {};
                     snap.forEach(function (doc) {
@@ -514,6 +591,39 @@
             flushQueue();
         }
 
+
+        // Reads saver: the photos gallery listener only starts when the
+        // «الصور» tab is actually opened, not on every app start.
+        function ensurePhotos() {
+            var serial = activeSerial || currentSerial();
+            if (!serial || unsubPhotos) return;
+            var db = typeof getDb === 'function' ? getDb() : null;
+            if (!db) return;
+            var userRef = db.collection('users').doc(serial);
+            unsubPhotos = userRef.collection('warehouse_photos').onSnapshot(
+                function (snap) {
+                    var nextPhotos = {};
+                    snap.forEach(function (doc) {
+                        var data = doc.data() || {};
+                        data.id = data.id || doc.id;
+                        nextPhotos[String(data.id)] = data;
+                    });
+                    cloudPhotosMap = nextPhotos;
+                    isConnected = true;
+                    lastError = '';
+                    saveLocalCache(serial);
+                    emitState();
+                },
+                function (err) {
+                    console.warn('[WarehouseSync] Photos listener error:', err);
+                    if (err && err.code === 'permission-denied') {
+                        lastError = 'صلاحيات Firestore مش مفعّلة للمخزن';
+                    }
+                    emitState();
+                }
+            );
+        }
+
         function clearForLogout(serialToClear) {
             stop();
             var serial = serialToClear || activeSerial;
@@ -521,11 +631,13 @@
                 try {
                     localStorage.removeItem(cacheKey(serial, 'items'));
                     localStorage.removeItem(cacheKey(serial, 'movements'));
+                    localStorage.removeItem(cacheKey(serial, 'photos'));
                 } catch (e) {}
             }
             activeSerial = '';
             cloudItemsMap = {};
             cloudMovementsMap = {};
+            cloudPhotosMap = {};
             emitState();
         }
 
@@ -753,6 +865,184 @@
             return { ok: true, movement: validation.movement, item: validation.item, synced: synced };
         }
 
+
+        // Quick-add: create many items in as few Firestore writes as possible.
+        // One batch commit per 200 items (items + opening movements) instead of
+        // a transaction per item, to protect the free daily quota.
+        async function createItemsBatch(inputs, actor) {
+            var denied = requireAdmin('الإضافة السريعة');
+            if (denied) return denied;
+            var serial = activeSerial || currentSerial();
+            if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
+            var list = Array.isArray(inputs) ? inputs : [];
+            if (list.length === 0) return { ok: false, message: 'مفيش أصناف جاهزة للحفظ' };
+
+            var now = new Date().toISOString();
+            var who = String(actor || 'صاحب المحل').trim() || 'صاحب المحل';
+            var state = getMergedState();
+            var seen = {};
+            state.items.forEach(function (it) { seen[core.normalizeArabic(it.name)] = it.name; });
+
+            var prepared = [];
+            var skipped = [];
+            list.forEach(function (input, idx) {
+                var clean = core.sanitizeItemInput(Object.assign({}, input, {
+                    createdAt: now, createdBy: who, updatedAt: now, updatedBy: who,
+                    lastDevice: deviceTag
+                }), now);
+                if (!clean.name) { skipped.push({ index: idx, reason: 'الاسم فاضي' }); return; }
+                if (seen[clean.normalizedName]) {
+                    skipped.push({ index: idx, name: clean.name, reason: 'موجود بالفعل: ' + seen[clean.normalizedName] });
+                    return;
+                }
+                seen[clean.normalizedName] = clean.name;
+                var mov = null;
+                if (clean.quantity > 0) {
+                    mov = {
+                        id: core.generateId('wh_mov'), itemId: clean.id, itemName: clean.name,
+                        unit: clean.unit, type: 'in', quantity: clean.quantity, delta: clean.quantity,
+                        beforeQty: 0, afterQty: clean.quantity, actor: who,
+                        note: 'رصيد افتتاحي — إضافة سريعة', date: core.localDateStr(now),
+                        timestamp: now, device: deviceTag
+                    };
+                }
+                prepared.push({ item: clean, movement: mov });
+            });
+            if (prepared.length === 0) {
+                return { ok: false, message: 'كل الأصناف مكررة أو ناقصة', skipped: skipped };
+            }
+
+            var db = typeof getDb === 'function' ? getDb() : null;
+            var online = typeof navigator === 'undefined' || navigator.onLine;
+            if (db && online && typeof db.batch === 'function') {
+                try {
+                    var userRef = db.collection('users').doc(serial);
+                    for (var i = 0; i < prepared.length; i += 200) {
+                        var chunk = prepared.slice(i, i + 200);
+                        var batch = db.batch();
+                        chunk.forEach(function (entry) {
+                            batch.set(userRef.collection('warehouse_items').doc(entry.item.id), entry.item);
+                            if (entry.movement) {
+                                batch.set(userRef.collection('warehouse_movements').doc(entry.movement.id), entry.movement);
+                            }
+                        });
+                        await batch.commit();
+                    }
+                    return { ok: true, added: prepared.length, skipped: skipped, synced: true };
+                } catch (err) {
+                    console.warn('[WarehouseSync] Batch create failed, queueing instead:', err);
+                }
+            }
+            // Offline / no batch support: queue each item, flush on reconnect
+            prepared.forEach(function (entry) {
+                enqueueOp({
+                    opId: core.generateId('wh_op'), opType: 'create_item', serial: serial,
+                    item: entry.item, initialMovement: entry.movement,
+                    initialMovementId: entry.movement ? entry.movement.id : null,
+                    createdAt: now
+                });
+            });
+            emitState();
+            var synced = await flushQueue();
+            return { ok: true, added: prepared.length, skipped: skipped, synced: synced };
+        }
+
+
+        // Bulk price adjustment by percent, one batch commit per 200 items.
+        async function bulkAdjustPrices(percent, fields) {
+            var denied = requireAdmin('تعديل الأسعار الجماعي');
+            if (denied) return denied;
+            var serial = activeSerial || currentSerial();
+            if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
+            var pct = Number(percent);
+            if (!Number.isFinite(pct) || pct === 0 || pct <= -100) {
+                return { ok: false, message: 'اكتب نسبة صحيحة أكبر من -100' };
+            }
+            var useFields = (Array.isArray(fields) && fields.length ? fields : ['costPrice', 'wholesalePrice', 'retailPrice'])
+                .filter(function (f) { return ['costPrice', 'wholesalePrice', 'retailPrice', 'sellPrice'].indexOf(f) !== -1; });
+            var now = new Date().toISOString();
+            var factor = 1 + pct / 100;
+            var updates = [];
+            getMergedState().items.forEach(function (item) {
+                var patch = { updatedAt: now, updatedBy: 'صاحب المحل', lastDevice: deviceTag };
+                var changed = false;
+                useFields.forEach(function (f) {
+                    if (item[f] !== null && item[f] !== undefined && Number.isFinite(Number(item[f]))) {
+                        patch[f] = Math.round(Number(item[f]) * factor * 100) / 100;
+                        changed = true;
+                    }
+                });
+                if (patch.retailPrice !== undefined) patch.sellPrice = patch.retailPrice;
+                if (changed) updates.push({ id: item.id, patch: patch });
+            });
+            if (updates.length === 0) return { ok: false, message: 'مفيش أصناف بأسعار تتعدل' };
+            var db = typeof getDb === 'function' ? getDb() : null;
+            var online = typeof navigator === 'undefined' || navigator.onLine;
+            if (db && online && typeof db.batch === 'function') {
+                try {
+                    var userRef = db.collection('users').doc(serial);
+                    for (var i = 0; i < updates.length; i += 200) {
+                        var batch = db.batch();
+                        updates.slice(i, i + 200).forEach(function (u) {
+                            batch.set(userRef.collection('warehouse_items').doc(u.id), u.patch, { merge: true });
+                        });
+                        await batch.commit();
+                    }
+                    return { ok: true, updated: updates.length, synced: true };
+                } catch (err) {
+                    console.warn('[WarehouseSync] Bulk price batch failed:', err);
+                    return { ok: false, message: 'تعذر تعديل الأسعار — جرّب تاني' };
+                }
+            }
+            return { ok: false, message: 'تعديل الأسعار الجماعي محتاج نت' };
+        }
+
+        // Shared photo gallery: unrelated to items, allowed from every app.
+        async function addPhoto(input) {
+            var serial = activeSerial || currentSerial();
+            if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
+            var photoData = String((input && input.photoData) || '');
+            if (!photoData) return { ok: false, code: 'EMPTY_PHOTO', message: 'اختار صورة الأول' };
+            var now = new Date().toISOString();
+            var photo = {
+                id: core.generateId('wh_photo'),
+                photoData: photoData,
+                caption: String((input && input.caption) || '').trim(),
+                actor: String((input && input.actor) || '').trim(),
+                device: deviceTag,
+                createdAt: now,
+                deleted: false
+            };
+            enqueueOp({
+                opId: core.generateId('wh_op'),
+                opType: 'add_photo',
+                serial: serial,
+                photo: photo,
+                createdAt: now
+            });
+            emitState();
+            var synced = await flushQueue();
+            return { ok: true, photo: photo, synced: synced };
+        }
+
+        async function deletePhoto(photoId, actor) {
+            var serial = activeSerial || currentSerial();
+            if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
+            var now = new Date().toISOString();
+            enqueueOp({
+                opId: core.generateId('wh_op'),
+                opType: 'delete_photo',
+                serial: serial,
+                photoId: String(photoId),
+                deletedAt: now,
+                actor: String(actor || '').trim(),
+                device: deviceTag
+            });
+            emitState();
+            var synced = await flushQueue();
+            return { ok: true, synced: synced };
+        }
+
         function getLastActor() {
             return localStorage.getItem(ACTOR_KEY) || '';
         }
@@ -765,9 +1055,14 @@
             getState: getMergedState,
             getRole: function () { return role; },
             createItem: createItem,
+            createItemsBatch: createItemsBatch,
+            bulkAdjustPrices: bulkAdjustPrices,
+            ensurePhotos: ensurePhotos,
             updateItem: updateItem,
             deleteItem: deleteItem,
             recordMovement: recordMovement,
+            addPhoto: addPhoto,
+            deletePhoto: deletePhoto,
             getLastActor: getLastActor,
             compressImageFile: compressImageFile
         };

@@ -72,7 +72,25 @@ function createMockFirestore() {
 
     return {
         _store: store,
+        _batchCommits: 0,
         collection(name) { return colRef(name); },
+        batch() {
+            const writes = [];
+            const self = this;
+            return {
+                set(ref, data, opts) { writes.push({ path: ref._path, data: JSON.parse(JSON.stringify(data)), merge: Boolean(opts && opts.merge) }); },
+                async commit() {
+                    self._batchCommits++;
+                    const touched = new Set();
+                    for (const w of writes) {
+                        const prev = w.merge && store.has(w.path) ? store.get(w.path) : {};
+                        store.set(w.path, Object.assign({}, prev, w.data));
+                        touched.add(w.path.slice(0, w.path.lastIndexOf('/')));
+                    }
+                    touched.forEach(notifyCol);
+                }
+            };
+        },
         async runTransaction(fn) {
             const writes = [];
             const tx = {
@@ -239,7 +257,77 @@ function createDeviceSandbox(name, role, sharedDb) {
     assert.strictEqual(admin.client.getState().items.length, 0);
     console.log('ok - admin stocktake adjust and delete tombstone propagate cleanly to all apps');
 
-    console.log('\n7 three-app warehouse integration tests passed');
+    // 8. Shared «الصور» gallery: upload from phone appears in admin + desktop,
+    //    upload from admin appears everywhere, delete from desktop removes everywhere
+    admin.client.ensurePhotos();
+    phone.client.ensurePhotos();
+    desktop.client.ensurePhotos();
+    const phonePhoto = await phone.client.addPhoto({ photoData: 'data:image/jpeg;base64,PHONE' });
+    assert.strictEqual(phonePhoto.ok, true);
+    assert.strictEqual(admin.client.getState().photos.length, 1);
+    assert.strictEqual(desktop.client.getState().photos.length, 1);
+    assert.strictEqual(admin.client.getState().photos[0].device, 'mobile-lite');
+
+    const adminPhoto = await admin.client.addPhoto({ photoData: 'data:image/jpeg;base64,ADMIN' });
+    assert.strictEqual(adminPhoto.ok, true);
+    assert.strictEqual(phone.client.getState().photos.length, 2);
+    assert.strictEqual(desktop.client.getState().photos.length, 2);
+
+    const delPhoto = await desktop.client.deletePhoto(phonePhoto.photo.id);
+    assert.strictEqual(delPhoto.ok, true);
+    assert.strictEqual(phone.client.getState().photos.length, 1);
+    assert.strictEqual(admin.client.getState().photos.length, 1);
+    assert.strictEqual(desktop.client.getState().photos[0].id, adminPhoto.photo.id);
+    console.log('ok - shared photos gallery syncs upload/delete across mobile, desktop and admin');
+
+    // 9. Quick-add batch: many items in ONE batch commit, prices + duplicate skip,
+    //    and mobile/desktop are blocked from batch-adding
+    const blockedBatch = await phone.client.createItemsBatch([{ name: 'من الموبايل', quantity: 1, costPrice: 5 }]);
+    assert.strictEqual(blockedBatch.ok, false);
+    assert.strictEqual(blockedBatch.code, 'ADMIN_ONLY');
+
+    const commitsBefore = sharedDb._batchCommits;
+    const quick = await admin.client.createItemsBatch([
+        { name: 'مكرونة حوا', quantity: 79, costPrice: 18, wholesalePrice: 21, retailPrice: 25, photoData: 'data:image/jpeg;base64,PASTA' },
+        { name: 'أرز الساعة', quantity: 0, costPrice: 30 },
+        { name: 'مكرونة حوا', quantity: 5, costPrice: 18 }
+    ], 'صاحب المحل');
+    assert.strictEqual(quick.ok, true);
+    assert.strictEqual(quick.added, 2);
+    assert.strictEqual(quick.skipped.length, 1);
+    assert.strictEqual(sharedDb._batchCommits, commitsBefore + 1);
+    const pasta = phone.client.getState().items.find((i) => i.name === 'مكرونة حوا');
+    assert.ok(pasta);
+    assert.strictEqual(pasta.quantity, 79);
+    assert.strictEqual(pasta.costPrice, 18);
+    assert.strictEqual(pasta.wholesalePrice, 21);
+    assert.strictEqual(pasta.retailPrice, 25);
+    assert.strictEqual(pasta.sellPrice, 25);
+    assert.ok(pasta.photoData);
+    assert.ok(desktop.client.getState().items.find((i) => i.name === 'أرز الساعة'));
+    console.log('ok - quick-add batch creates items+prices+photo in one commit and syncs to mobile/desktop');
+
+    // 10. Bulk price adjustment by percent in one batch + barcode search + CSV parse
+    const bulk = await admin.client.bulkAdjustPrices(10);
+    assert.strictEqual(bulk.ok, true);
+    const pasta2 = phone.client.getState().items.find((i) => i.name === 'مكرونة حوا');
+    assert.strictEqual(pasta2.costPrice, 19.8);
+    assert.strictEqual(pasta2.retailPrice, 27.5);
+    assert.strictEqual(pasta2.quantity, 79);
+
+    const core = admin.sandbox.BayanWarehouseCore;
+    const csvRows = core.parseQuickCsv('اسم الصنف,الكمية,سعر التكلفة,سعر الجملة,سعر القطاعي,الباركود\nسكر,50,30,33,36,6221001\nزيت,20,60,,70,6221002');
+    assert.strictEqual(csvRows.length, 2);
+    assert.strictEqual(csvRows[0].name, 'سكر');
+    assert.strictEqual(csvRows[0].barcode, '6221001');
+    assert.strictEqual(csvRows[1].wholesalePrice, '');
+    const foundByBarcode = core.searchItems(
+        [{ name: 'سكر', barcode: '6221001', quantity: 5, unit: 'قطعة' }], '6221001', 'alpha', 'all');
+    assert.strictEqual(foundByBarcode.length, 1);
+    assert.ok(core.itemsToCsv(phone.client.getState().items).includes('مكرونة حوا'));
+    console.log('ok - bulk prices, CSV import parse, barcode search and Excel export');
+
+    console.log('\n10 three-app warehouse integration tests passed');
 })().catch((err) => {
     console.error(err);
     process.exit(1);
