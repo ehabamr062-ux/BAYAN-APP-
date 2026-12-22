@@ -1,20 +1,21 @@
 // ============================================================
-//  Bayan Mobile Lite - Ultra-Fast Service Worker (v1.0.4)
+//  Bayan Mobile Lite - Ultra-Fast Service Worker (v1.0.5)
 //  Auto-Update & Resilient Cloud Sync Engine 🚀
 // ============================================================
 
-const CACHE_NAME = 'bayan-mobile-lite-v104';
+const CACHE_NAME = 'bayan-mobile-lite-v105';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
     './manifest.json',
     './css/mobile-style.css',
+    './js/sync-core.js',
     './js/mobile-app.js',
     './js/jsqr.min.js',
     './icons/icon-192x192.png',
     './icons/icon-512x512.png',
-    'https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js',
-    'https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js',
+    './js/vendor/firebase-app-compat.js',
+    './js/vendor/firebase-firestore-compat.js',
     'https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap',
     'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css'
 ];
@@ -26,9 +27,9 @@ self.addEventListener('install', (event) => {
     self.skipWaiting(); // Force active immediately
     event.waitUntil(
         caches.open(CACHE_NAME).then((cache) => {
-            return cache.addAll(ASSETS_TO_CACHE).catch(err => {
-                console.warn('[SW-Mobile] Asset pre-cache note:', err);
-            });
+            // Cache each asset independently: one failed external CDN file
+            // must not prevent the app's own files from being cached.
+            return Promise.allSettled(ASSETS_TO_CACHE.map((asset) => cache.add(asset)));
         })
     );
 });

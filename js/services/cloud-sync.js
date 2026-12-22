@@ -1767,6 +1767,10 @@ const firebaseConfig = {
             let _lastSyncDate = null;
             let _lastSyncTime = 0;
             let _syncDebounceTimer = null;
+            // Last cloud state seen per date: the base we diff local
+            // changes against, so saving never overwrites the whole
+            // day list and erases another device's concurrent work.
+            const _cloudBaseByDate = {};
 
             function startRealtimeSync() {
                 if (!globalUserId || !db) return;
@@ -1810,7 +1814,16 @@ const firebaseConfig = {
                         // A. تحديث السجلات (Records) - منطق الحماية الذكية 🛡️
                         if (data.records && data.date === currentDate) {
                             const localRecordsStr = JSON.stringify(records); // السجلات الحالية في الذاكرة
-                            const cloudRecords = data.records;
+                            // Honour deletions recorded by other devices.
+                            const tombstonedIds = {};
+                            (Array.isArray(data.deletedRecordIds) ? data.deletedRecordIds : [])
+                                .forEach(item => {
+                                    const id = item && typeof item === 'object' ? item.id : item;
+                                    if (id !== undefined && id !== null) tombstonedIds[String(id)] = true;
+                                });
+                            const cloudRecords = data.records.filter(r =>
+                                !(r && r.id !== undefined && r.id !== null && tombstonedIds[String(r.id)])
+                            );
                             const cloudRecordsStr = JSON.stringify(cloudRecords);
 
                             const localCount = records.length;
@@ -1818,7 +1831,10 @@ const firebaseConfig = {
 
                             // 1. قاعدة الحماية من المسح (Anti-Wipe)
                             // إذا كان السيرفر يرسل بيانات فارغة أو أقل من الموجود محلياً بفارق كبير، نتجاهله
-                            if (cloudCount === 0 && localCount > 0) {
+                            const allLocalDeleted = localCount > 0 && records.every(r =>
+                                r && r.id !== undefined && r.id !== null && tombstonedIds[String(r.id)]
+                            );
+                            if (cloudCount === 0 && localCount > 0 && !allLocalDeleted) {
                                 console.warn("⚠️ تحذير: السيرفر يحاول مسح البيانات! تم رفض التحديث، وسأقوم برفع النسخة المحلية بدلاً منه.");
                                 if (window.saveToCloud) window.saveToCloud(); // تصحيح السيرفر
                                 return;
@@ -1834,6 +1850,8 @@ const firebaseConfig = {
                             }
                             */
 
+                            _cloudBaseByDate[currentDate] = JSON.parse(JSON.stringify(cloudRecords));
+
                             // 3. التحديث الطبيعي (فقط إذا كان هناك اختلاف والسيرفر موثوق)
                             if (localRecordsStr !== cloudRecordsStr) {
                                 console.log("🔄 استقبال تحديث آمن من السيرفر...");
@@ -1842,6 +1860,7 @@ const firebaseConfig = {
                                 localStorage.setItem('acc_backup_' + dateKey, localRecordsStr);
 
                                 records = cloudRecords;
+                                _cloudBaseByDate[currentDate] = JSON.parse(JSON.stringify(cloudRecords));
                                 if (typeof window.setRecords === 'function') {
                                     window.setRecords(cloudRecords);
                                 } else {
@@ -2059,17 +2078,74 @@ const firebaseConfig = {
                 }
 
                 const docId = `data_${date}`; // Use date-specific document ID
+                const docRef = db.collection("users").doc(globalUserId).collection("accounting").doc(docId);
 
-                db.collection("users").doc(globalUserId).collection("accounting").doc(docId).set(payload, { merge: true })
-                    .then(() => {
-                        console.log("☁️ All data sent to cloud (Merged)");
+                if (!navigator.onLine) {
+                    // Transactions need a connection. Local data is already
+                    // saved; retry the whole save when the network returns
+                    // instead of queueing a whole-list overwrite.
+                    const retry = () => {
+                        window.removeEventListener('online', retry);
+                        executeSaveToCloud();
+                    };
+                    window.addEventListener('online', retry);
+                    return;
+                }
+
+                const localRecords = currentRecords;
+                const baseRecords = _cloudBaseByDate[date] || null;
+
+                db.runTransaction(async (tx) => {
+                    const snap = await tx.get(docRef);
+                    const cloudData = snap.exists ? (snap.data() || {}) : {};
+                    const core = window.BayanSyncCore;
+                    let state = {
+                        records: Array.isArray(cloudData.records) ? cloudData.records : [],
+                        tombstones: core ? core.normalizeTombstones(cloudData.deletedRecordIds) : []
+                    };
+
+                    if (core) {
+                        const baseById = {};
+                        (baseRecords || []).forEach(r => {
+                            if (r && r.id !== undefined && r.id !== null) baseById[String(r.id)] = r;
+                        });
+                        const localIds = {};
+                        localRecords.forEach(r => {
+                            if (!r || r.id === undefined || r.id === null) return;
+                            const key = String(r.id);
+                            localIds[key] = true;
+                            const base = baseById[key];
+                            // Upsert only what this device added or changed
+                            // since the last cloud state it saw. With no
+                            // base yet, union-merge everything local.
+                            if (!baseRecords || !base || JSON.stringify(base) !== JSON.stringify(r)) {
+                                state = core.applyUpsert(state.records, r, state.tombstones);
+                            }
+                        });
+                        if (baseRecords) {
+                            Object.keys(baseById).forEach(key => {
+                                if (!localIds[key]) {
+                                    state = core.applyDelete(
+                                        state.records, baseById[key].id,
+                                        new Date().toISOString(), state.tombstones
+                                    );
+                                }
+                            });
+                        }
+                    } else {
+                        state.records = localRecords;
+                    }
+
+                    payload.records = state.records;
+                    payload.deletedRecordIds = state.tombstones;
+                    tx.set(docRef, payload, { merge: true });
+                    return state.records;
+                })
+                    .then((mergedRecords) => {
+                        _cloudBaseByDate[date] = JSON.parse(JSON.stringify(mergedRecords));
+                        console.log("☁️ All data sent to cloud (transaction merge)");
                         const statusText = document.getElementById('cloudStatusText');
                         if (statusText) { statusText.innerHTML = 'تم الحفظ سحابياً ✅'; statusText.style.color = 'var(--green)'; }
-
-                        // Add visible feedback for the user
-                        if (typeof showToast === 'function') {
-                            // showToast('☁️ تم المزامنة السحابية بنجاح', 'success');
-                        }
                     })
                     .catch((err) => {
                         console.error("❌ Send Failed:", err);

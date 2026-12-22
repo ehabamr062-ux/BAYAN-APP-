@@ -1,9 +1,9 @@
 // ============================================================
-//  Bayan Mobile Lite - Core Application Engine & Cloud Sync v1.0.4
+//  Bayan Mobile Lite - Core Application Engine & Cloud Sync v1.0.5
 //  Hot-Update & High-Resilience Cloud Sync Pipeline 🚀
 // ============================================================
 
-window.MOBILE_APP_VERSION = '1.0.4';
+window.MOBILE_APP_VERSION = '1.0.5';
 window._mobileSWReg = null;
 
 const firebaseConfig = {
@@ -55,6 +55,7 @@ try {
 document.addEventListener('DOMContentLoaded', () => {
     initTheme();
     initPrivacyMode();
+    applyCashierModeUI();
     initDateControls();
     checkSerialAuth();
     setupEventListeners();
@@ -224,31 +225,27 @@ function clearLocalAccountingCache() {
     }
 }
 
-// التحقق السحابي الفوري من وجود السيريال في قاعدة بيانات فايربيس
+// التحقق السحابي من وجود السيريال. تسجيل دخول جديد يتطلب تحققاً ناجحاً:
+// لا نسمح بالدخول عند انقطاع النت أو خطأ التحقق (الجلسة المحفوظة سابقاً
+// على نفس الجهاز تظل تعمل أوفلاين كما هي).
 async function verifySerialOnCloud(serial) {
-    if (!serial) return false;
-    if (!db || !navigator.onLine) {
-        // في حالة عدم وجود إنترنت، نسمح بالسيريال طالما اجتاز فحص الصيغة BYN-
-        return true;
-    }
+    if (!serial) return { ok: false, reason: 'invalid' };
+    if (!db || !navigator.onLine) return { ok: false, reason: 'offline' };
 
     try {
-        // 1. فحص ملف السيريال الرئيسي في كوليكشن المستخدمين
         const userDoc = await db.collection("users").doc(serial).get();
-        if (userDoc.exists) return true;
+        if (userDoc.exists) return { ok: true };
 
-        // 2. فحص كوليكشن المحاسبة هل يحتوي على أي بيانات
-        const accSnap = await db.collection("users").doc(serial).collection("accounting").limit(1).get().catch(() => null);
-        if (accSnap && !accSnap.empty) return true;
+        const accSnap = await db.collection("users").doc(serial).collection("accounting").limit(1).get();
+        if (!accSnap.empty) return { ok: true };
 
-        // 3. فحص كوليكشن الأجهزة هل يحتوي على أي جهاز مصرح
-        const devSnap = await db.collection("users").doc(serial).collection("devices").limit(1).get().catch(() => null);
-        if (devSnap && !devSnap.empty) return true;
+        const devSnap = await db.collection("users").doc(serial).collection("devices").limit(1).get();
+        if (!devSnap.empty) return { ok: true };
 
-        return false;
+        return { ok: false, reason: 'not-found' };
     } catch (err) {
         console.warn('Cloud serial verification error:', err);
-        return true;
+        return { ok: false, reason: 'error' };
     }
 }
 
@@ -270,8 +267,12 @@ window.submitSerialLogin = async function() {
 
     showToast('⏳ جاري التحقق من صحة السيريال على السيرفر...', 'info');
 
-    const isValid = await verifySerialOnCloud(serial);
-    if (!isValid) {
+    const verification = await verifySerialOnCloud(serial);
+    if (!verification.ok) {
+        if (verification.reason === 'offline' || verification.reason === 'error') {
+            showToast('⚠️ تعذر التحقق من السيريال الآن، تأكد من الإنترنت وحاول مرة أخرى', 'error');
+            return;
+        }
         if (typeof window.showCustomAlert === 'function') {
             await window.showCustomAlert({
                 title: '❌ سيريال غير مسجل في السيرفر',
@@ -333,6 +334,102 @@ window.logoutSerial = async function() {
 };
 
 // ------------------------------------------------------------
+// Pending sync queue: every local change is queued first, then
+// flushed to Firestore one operation at a time inside a
+// transaction, so this device never overwrites the whole day
+// list and erases another device's concurrent operation.
+// ------------------------------------------------------------
+const PENDING_OPS_KEY = 'mobile_pending_ops_v1';
+let _flushingPendingOps = false;
+
+function loadPendingOps() {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(PENDING_OPS_KEY) || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+function savePendingOps(ops) {
+    try {
+        localStorage.setItem(PENDING_OPS_KEY, JSON.stringify(ops));
+    } catch (e) {}
+}
+
+function pendingOpsFor(serial, dateStr) {
+    return loadPendingOps().filter(op => op && op.serial === serial && op.date === dateStr);
+}
+
+function queuePendingOp(op) {
+    if (!op.opId) op.opId = 'op_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    let ops = loadPendingOps();
+    const opRecordId = op.type === 'upsert' ? String(op.record && op.record.id) : String(op.recordId);
+    // A newer operation on the same record supersedes a queued upsert.
+    ops = ops.filter(existing => {
+        if (!existing || existing.serial !== op.serial || existing.date !== op.date) return true;
+        const existingId = existing.type === 'upsert'
+            ? String(existing.record && existing.record.id)
+            : String(existing.recordId);
+        return !(existing.type === 'upsert' && existingId === opRecordId);
+    });
+    ops.push(op);
+    savePendingOps(ops);
+}
+
+async function flushPendingOps() {
+    if (_flushingPendingOps) {
+        // Another flush is already running: wait for it, then report truthfully.
+        while (_flushingPendingOps) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        if (pendingOpsFor(window.MobileState.serial, window.MobileState.currentDate).length === 0) {
+            return true;
+        }
+    }
+    if (!db || !window.MobileState.serial || !navigator.onLine) {
+        return pendingOpsFor(window.MobileState.serial, window.MobileState.currentDate).length === 0;
+    }
+    _flushingPendingOps = true;
+    try {
+        while (true) {
+            const ops = loadPendingOps();
+            const op = ops.find(item => item && item.serial === window.MobileState.serial);
+            if (!op) break;
+
+            const docRef = db.collection("users").doc(op.serial)
+                .collection("accounting").doc(`data_${op.date}`);
+
+            await db.runTransaction(async (tx) => {
+                const snap = await tx.get(docRef);
+                const data = snap.exists ? (snap.data() || {}) : {};
+                const core = window.BayanSyncCore;
+                const state = op.type === 'upsert'
+                    ? core.applyUpsert(data.records, op.record, data.deletedRecordIds)
+                    : core.applyDelete(data.records, op.recordId, op.deletedAt, data.deletedRecordIds);
+                tx.set(docRef, {
+                    date: op.date,
+                    records: state.records,
+                    deletedRecordIds: state.tombstones,
+                    lastUpdated: new Date().toISOString(),
+                    lastDevice: 'mobile-lite'
+                }, { merge: true });
+            });
+
+            savePendingOps(loadPendingOps().filter(item => item !== op && item.opId !== op.opId));
+        }
+        updateSyncStatus(true);
+        return true;
+    } catch (err) {
+        console.warn('Pending sync flush note:', err);
+        updateSyncStatus(false);
+        return false;
+    } finally {
+        _flushingPendingOps = false;
+    }
+}
+
+// ------------------------------------------------------------
 // Cloud Synchronization (Realtime Firestore Listener)
 // ------------------------------------------------------------
 function startCloudSync() {
@@ -367,13 +464,22 @@ function startCloudSync() {
                 if (titleEl) titleEl.textContent = data.settings.userName;
             }
             if (data && Array.isArray(data.records)) {
-                window.MobileState.records = data.records;
-                saveLocalCache(window.MobileState.currentDate, data.records);
+                // Overlay this device's unsynced operations so a cloud
+                // snapshot never wipes a locally saved operation, and
+                // honour deletions recorded by other devices.
+                const pending = pendingOpsFor(window.MobileState.serial, window.MobileState.currentDate);
+                const merged = window.BayanSyncCore.applyPendingOps(
+                    data.records, pending, data.deletedRecordIds
+                );
+                window.MobileState.records = merged.records;
+                saveLocalCache(window.MobileState.currentDate, merged.records);
                 renderUI();
+                if (pending.length) flushPendingOps();
             }
         } else {
             // Document doesn't exist on cloud yet, load from local cache
             loadLocalCache();
+            flushPendingOps();
         }
     }, (error) => {
         console.warn("Firestore snapshot error:", error);
@@ -595,6 +701,10 @@ window.openAddSheet = function(focusTarget = 'bottom') {
 };
 
 window.openEditSheet = function(id) {
+    if (isCashierMode()) {
+        showToast('🔒 وضع الكاشير: التعديل غير مسموح', 'error');
+        return;
+    }
     setupSalesTopInputGuard();
     const record = window.MobileState.records.find(r => r.id === id);
     if (!record) return;
@@ -778,6 +888,7 @@ window.saveTransaction = async function() {
 
     const fullNotes = cleanNotes ? `${cleanNotes} (${payText})` : payText;
     const editingId = window.MobileState.editingRecordId;
+    let savedRecord = null;
 
     if (editingId) {
         // Mode 1: Edit existing transaction
@@ -793,9 +904,9 @@ window.saveTransaction = async function() {
                 lastEditTime: nowIso,
                 lastModified: nowIso
             };
+            savedRecord = window.MobileState.records[idx];
         }
         window.MobileState.editingRecordId = null;
-        showToast('✅ تم تعديل العملية بنجاح ومزامنتها!', 'success');
     } else {
         // Mode 2: Create new transaction
         const newRecord = {
@@ -811,21 +922,38 @@ window.saveTransaction = async function() {
             user: 'موبايل لايت 📱'
         };
         window.MobileState.records.push(newRecord);
-        showToast('✅ تم تسجيل العملية بنجاح ومزامنتها!', 'success');
+        savedRecord = newRecord;
     }
 
     saveLocalCache(window.MobileState.currentDate, window.MobileState.records);
     renderUI();
     closeAddSheet();
 
-    // Instant Real-time Cloud Sync
-    await syncRecordsToCloud(window.MobileState.records);
+    if (savedRecord && window.MobileState.serial) {
+        queuePendingOp({
+            type: 'upsert',
+            serial: window.MobileState.serial,
+            date: window.MobileState.currentDate,
+            record: savedRecord
+        });
+        const synced = await flushPendingOps();
+        showToast(
+            synced
+                ? '✅ تم حفظ العملية ومزامنتها سحابياً!'
+                : '💾 تم حفظ العملية على الموبايل، وستتم مزامنتها عند عودة الإنترنت',
+            synced ? 'success' : 'info'
+        );
+    }
 };
 
 // Backwards-compatibility alias
 window.saveNewTransaction = window.saveTransaction;
 
 window.deleteTransaction = async function(id) {
+    if (isCashierMode()) {
+        showToast('🔒 وضع الكاشير: الحذف غير مسموح', 'error');
+        return;
+    }
     const record = window.MobileState.records.find(r => r.id === id);
     const bAmt = record ? (parseFloat(record.bottom) || 0) : 0;
     const tAmt = record ? (parseFloat(record.top) || 0) : 0;
@@ -860,31 +988,24 @@ window.deleteTransaction = async function(id) {
     window.MobileState.records = window.MobileState.records.filter(r => r.id !== id);
     saveLocalCache(window.MobileState.currentDate, window.MobileState.records);
     renderUI();
-    showToast('🗑️ تم حذف العملية', 'info');
 
-    await syncRecordsToCloud(window.MobileState.records);
-};
-
-async function syncRecordsToCloud(recordsList) {
-    if (!db || !window.MobileState.serial) return;
-
-    const docId = `data_${window.MobileState.currentDate}`;
-    // Exact Firestore collection used by Desktop: users/{serial}/accounting/data_{date}
-    const docRef = db.collection("users").doc(window.MobileState.serial).collection("accounting").doc(docId);
-
-    try {
-        await docRef.set({
+    if (window.MobileState.serial) {
+        queuePendingOp({
+            type: 'delete',
+            serial: window.MobileState.serial,
             date: window.MobileState.currentDate,
-            records: recordsList,
-            lastUpdated: new Date().toISOString(),
-            lastDevice: 'mobile-lite'
-        }, { merge: true });
-        updateSyncStatus(true);
-    } catch(err) {
-        console.warn("Cloud sync write error:", err);
-        updateSyncStatus(false);
+            recordId: id,
+            deletedAt: new Date().toISOString()
+        });
+        const synced = await flushPendingOps();
+        showToast(
+            synced
+                ? '🗑️ تم حذف العملية ومزامنة الحذف سحابياً'
+                : '🗑️ تم حذف العملية من الموبايل، وسيتم مزامنة الحذف عند عودة الإنترنت',
+            'info'
+        );
     }
-}
+};
 
 // ------------------------------------------------------------
 // Render UI (KPI Cards, Payments Breakdown & Feed)
@@ -1822,6 +1943,7 @@ function setupEventListeners() {
             db.enableNetwork().catch(() => {});
         }
         startCloudSync();
+        flushPendingOps();
         if (window._mobileSWReg) window._mobileSWReg.update().catch(() => {});
         checkMobileAppUpdate(true);
     });
@@ -1914,7 +2036,7 @@ async function checkMobileAppUpdate(silent = true) {
         if (!response.ok) return;
         const remoteVersion = (await response.text()).trim();
 
-        const codeVersion = window.MOBILE_APP_VERSION || '1.0.4';
+        const codeVersion = window.MOBILE_APP_VERSION || '1.0.5';
         const installedVersion = localStorage.getItem('mobile_lite_version');
 
         // إذا كان المستخدم قام بتطبيق التحديث للتو في هذه الجلسة، نعتمد التحديث ونمنع التكرار
@@ -1974,7 +2096,7 @@ function showMobileUpdateBanner(newVersion) {
 }
 
 window.handleMobileAppUpdate = function(targetVersion) {
-    const versionToSet = targetVersion || window._pendingMobileUpdateVersion || '1.0.4';
+    const versionToSet = targetVersion || window._pendingMobileUpdateVersion || '1.0.5';
     try {
         localStorage.setItem('mobile_lite_version', versionToSet);
         sessionStorage.setItem('mobile_updating_to', versionToSet);
@@ -2015,6 +2137,87 @@ window.checkMobileUpdateManual = function() {
     checkMobileAppUpdate(false);
 };
 
+// ------------------------------------------------------------
+// Cashier mode (permissions): add-only. Edit/delete/settings are
+// blocked until the owner exits with their PIN. The PIN is kept
+// only as a SHA-256 hash on this device.
+// ------------------------------------------------------------
+let _cashierPinMode = 'set';
+
+function isCashierMode() {
+    return localStorage.getItem('mobile_cashier_mode') === '1';
+}
+
+function applyCashierModeUI() {
+    document.body.classList.toggle('cashier-mode', isCashierMode());
+}
+
+async function hashCashierPin(pin) {
+    const data = new TextEncoder().encode('bayan-lite-cashier:' + pin);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest))
+        .map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+window.openCashierPinModal = function(mode) {
+    _cashierPinMode = mode;
+    const modal = document.getElementById('cashier-pin-modal');
+    const title = document.getElementById('cashier-pin-title');
+    const desc = document.getElementById('cashier-pin-desc');
+    const input = document.getElementById('cashier-pin-input');
+    if (title) title.textContent = mode === 'exit' ? 'الخروج من وضع الكاشير' : 'تعيين رمز PIN';
+    if (desc) desc.textContent = mode === 'exit'
+        ? 'أدخل رمز PIN الخاص بصاحب المحل للخروج من وضع الكاشير'
+        : 'أدخل رمز PIN جديداً من 4 إلى 6 أرقام';
+    if (input) input.value = '';
+    if (modal) modal.classList.add('active');
+    if (input) setTimeout(() => input.focus(), 50);
+};
+
+window.closeCashierPinModal = function() {
+    const modal = document.getElementById('cashier-pin-modal');
+    if (modal) modal.classList.remove('active');
+};
+
+window.submitCashierPin = async function() {
+    const input = document.getElementById('cashier-pin-input');
+    const pin = input ? input.value.trim() : '';
+    if (!/^\d{4,6}$/.test(pin)) {
+        showToast('⚠️ رمز PIN يجب أن يكون من 4 إلى 6 أرقام', 'error');
+        return;
+    }
+    const hash = await hashCashierPin(pin);
+    if (_cashierPinMode === 'set') {
+        localStorage.setItem('mobile_cashier_pin_hash', hash);
+        window.closeCashierPinModal();
+        showToast('✅ تم حفظ رمز PIN', 'success');
+        return;
+    }
+    if (hash === localStorage.getItem('mobile_cashier_pin_hash')) {
+        localStorage.removeItem('mobile_cashier_mode');
+        applyCashierModeUI();
+        renderUI();
+        window.closeCashierPinModal();
+        showToast('✅ تم الخروج من وضع الكاشير', 'success');
+    } else {
+        showToast('❌ رمز PIN غير صحيح', 'error');
+        if (input) input.value = '';
+    }
+};
+
+window.enableCashierMode = function() {
+    if (!localStorage.getItem('mobile_cashier_pin_hash')) {
+        showToast('⚠️ عيّن رمز PIN أولاً ثم فعّل وضع الكاشير', 'error');
+        window.openCashierPinModal('set');
+        return;
+    }
+    localStorage.setItem('mobile_cashier_mode', '1');
+    applyCashierModeUI();
+    renderUI();
+    window.closeSettingsModal();
+    showToast('🔒 تم تفعيل وضع الكاشير: إضافة العمليات فقط', 'info');
+};
+
 // ============================================================
 // Settings Drawer & Collapsible Accordion System
 // ============================================================
@@ -2024,6 +2227,10 @@ let loginCameraStream = null;
 let loginQrInterval = null;
 
 window.openSettingsModal = function() {
+    if (isCashierMode()) {
+        window.openCashierPinModal('exit');
+        return;
+    }
     const modal = document.getElementById('settings-modal');
     const serialEl = document.getElementById('settings-serial-code-val');
     const storeEl = document.getElementById('settings-store-name-val');
@@ -2219,9 +2426,13 @@ async function handleDetectedCode(code) {
 
     // التحقق السحابي الفوري من صحة السيريال على السيرفر
     showToast('⏳ جاري التحقق من صحة السيريال على السيرفر...', 'info');
-    const isCloudValid = await verifySerialOnCloud(cleaned);
-    if (!isCloudValid) {
+    const verification = await verifySerialOnCloud(cleaned);
+    if (!verification.ok) {
         _isProcessingScannedCode = false;
+        if (verification.reason === 'offline' || verification.reason === 'error') {
+            showToast('⚠️ تعذر التحقق من السيريال الآن، تأكد من الإنترنت وحاول مرة أخرى', 'error');
+            return;
+        }
         if (typeof window.showCustomAlert === 'function') {
             await window.showCustomAlert({
                 title: '❌ سيريال غير مسجل في السيرفر',
@@ -2521,13 +2732,17 @@ window.setThemeExplicit = function(mode) {
     showToast(isLight ? '☀️ تم تفعيل الوضع النهاري الفاتح' : '🌙 تم تفعيل الوضع الليلي الداكن', 'info');
 };
 
-window.forceCloudResync = function() {
-    showToast('⚡ جاري إعادة المزامنة السحابية اللحظية...', 'info');
+window.forceCloudResync = async function() {
+    showToast('⚡ جاري إعادة المزامنة السحابية...', 'info');
     startCloudSync();
+    const synced = await flushPendingOps();
     loadDateRecords();
-    setTimeout(() => {
-        showToast('✅ تمت المزامنة السحابية بنجاح!', 'success');
-    }, 600);
+    showToast(
+        synced
+            ? '✅ تمت المزامنة السحابية بنجاح!'
+            : '⚠️ توجد عمليات محفوظة على الموبايل لم تتم مزامنتها بعد، تأكد من الإنترنت',
+        synced ? 'success' : 'error'
+    );
 };
 
 // ============================================================

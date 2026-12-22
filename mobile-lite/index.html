@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="css/mobile-style.css?v=1.0.4">
+    <link rel="stylesheet" href="css/mobile-style.css?v=1.0.5">
 </head>
 <body>
 
@@ -634,6 +634,33 @@
                     </div>
                 </div>
 
+                <!-- Cashier Mode Section -->
+                <div class="settings-accordion-item" id="acc-item-cashier">
+                    <div class="settings-accordion-header" onclick="window.toggleSettingsAccordion('acc-item-cashier')">
+                        <div class="acc-header-title">
+                            <span class="acc-icon-wrap" style="color: #38bdf8; background: rgba(56, 189, 248, 0.15);">
+                                <i class="fa-solid fa-user-lock"></i>
+                            </span>
+                            <span>وضع الكاشير والصلاحيات</span>
+                        </div>
+                        <i class="fa-solid fa-chevron-down acc-chevron"></i>
+                    </div>
+                    <div class="settings-accordion-body">
+                        <div style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px; line-height: 1.7;">
+                            وضع الكاشير يسمح بإضافة العمليات فقط، ويمنع التعديل والحذف وفتح الإعدادات.
+                            الخروج منه يتطلب رمز PIN الخاص بصاحب المحل.
+                        </div>
+                        <div class="settings-btn-grid">
+                            <button type="button" class="settings-action-btn" onclick="window.enableCashierMode()">
+                                🔒 تفعيل وضع الكاشير
+                            </button>
+                            <button type="button" class="settings-action-btn" onclick="window.openCashierPinModal('set')">
+                                🔑 تعيين / تغيير رمز PIN
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- 6. About & Technical Support Section -->
                 <div class="settings-accordion-item" id="acc-item-about">
                     <div class="settings-accordion-header" onclick="window.toggleSettingsAccordion('acc-item-about')">
@@ -649,9 +676,9 @@
                         <div style="font-size: 12.5px; color: var(--text-secondary); line-height: 1.7;">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
                                 <strong style="color: var(--text-primary); font-size: 13.5px;">تطبيق بيان لايت (Bayan Mobile Lite)</strong>
-                                <span style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px;">v1.0.4</span>
+                                <span style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px;">v1.0.5</span>
                             </div>
-                            <div>الإصدار: <strong style="color: var(--text-primary);">v1.0.4</strong> • الإصدار المستقر (PWA Cloud Edition) 🚀</div>
+                            <div>الإصدار: <strong style="color: var(--text-primary);">v1.0.5</strong> • الإصدار المستقر (PWA Cloud Edition) 🚀</div>
                             <div>الربط السحابي: Firebase Firestore Live Realtime ⚡</div>
                             <div style="margin-top: 8px; color: var(--text-muted); font-size: 11.5px; border-top: 1px solid var(--border-glass); padding-top: 8px;">نظام محاسبي ذكي مصمم خصيصاً لمتابعة وإدارة المبيعات والمصروفات اليومية للهواتف الذكية.</div>
                             
@@ -669,6 +696,20 @@
                 </div>
 
             </div>
+        </div>
+    </div>
+
+    <!-- Cashier PIN Modal -->
+    <div id="cashier-pin-modal" class="custom-modal-overlay" onclick="if(event.target === this) window.closeCashierPinModal()">
+        <div class="custom-modal-card">
+            <div class="modal-icon-badge">
+                <i class="fa-solid fa-user-lock"></i>
+            </div>
+            <div class="modal-title" id="cashier-pin-title">رمز PIN</div>
+            <div class="modal-desc" id="cashier-pin-desc">أدخل رمز PIN المكوّن من 4 إلى 6 أرقام</div>
+            <input type="password" id="cashier-pin-input" class="modal-text-input" placeholder="••••" inputmode="numeric" maxlength="6" autocomplete="off">
+            <button type="button" class="modal-btn-primary" onclick="window.submitCashierPin()">تأكيد</button>
+            <button type="button" class="modal-btn-cancel" onclick="window.closeCashierPinModal()">إلغاء</button>
         </div>
     </div>
 
@@ -743,15 +784,16 @@
     <!-- Thermal Receipt Printable Container (Hidden on screen, shown on print) -->
     <div id="printable-receipt" class="printable-receipt"></div>
 
-    <!-- Firebase SDK (Compat) -->
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <!-- Firebase SDK (Compat, vendored locally for offline first load) -->
+    <script src="js/vendor/firebase-app-compat.js?v=9.22.0"></script>
+    <script src="js/vendor/firebase-firestore-compat.js?v=9.22.0"></script>
 
     <!-- QR Code Scanner Engine (Offline Fallback) -->
     <script src="js/jsqr.min.js"></script>
 
     <!-- Mobile Application Script -->
-    <script src="js/mobile-app.js?v=1.0.4"></script>
+    <script src="js/sync-core.js?v=1.0.5"></script>
+    <script src="js/mobile-app.js?v=1.0.5"></script>
 
 </body>
 </html>

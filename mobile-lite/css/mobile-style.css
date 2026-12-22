@@ -3264,3 +3264,9 @@ body.privacy-mode-enabled .detail-op-amt:active {
 }
 
 
+
+
+/* Cashier mode: add-only, no edit/delete controls */
+body.cashier-mode .tx-action-btn {
+    display: none !important;
+}

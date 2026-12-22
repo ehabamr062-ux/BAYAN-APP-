@@ -1,0 +1,45 @@
+قواعد Firestore مقترحة لمشروع ehab-accounting
+==============================================
+تحذير: لا تنشر هذه القواعد مباشرة دون تجربتها أولاً في Firebase Console
+(Rules Playground) على سيريال تجريبي، لأن أي خطأ فيها قد يوقف مزامنة
+الكمبيوتر والموبايل معاً.
+
+الوضع الحالي: التطبيق يدخل بالسيريال فقط دون Firebase Auth، لذلك لا تستطيع
+القواعد التمييز بين صاحب المحل وأي شخص يعرف السيريال. هذه القواعد تقلل
+الضرر فقط: تمنع سرد كل المحلات، وتقصر الوصول على مستندات المحل المطلوب،
+وتتحقق من شكل البيانات وحجمها. الحماية الكاملة تحتاج Firebase Auth
+وربط كل مستخدم بمحله، وهي خطوة أكبر تمس نسخة الكمبيوتر والموبايل معاً.
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // منع سرد قائمة المحلات كلها
+    match /users/{serial} {
+      allow list: if false;
+      allow get: if serial.size() >= 3;
+      allow create, update: if serial.size() >= 3;
+      allow delete: if false;
+
+      match /accounting/{docId} {
+        allow list: if false;
+        allow get: if serial.size() >= 3;
+        allow create, update: if serial.size() >= 3
+          && request.resource.data.records is list
+          && request.resource.data.records.size() <= 5000;
+        allow delete: if false;
+      }
+
+      match /devices/{deviceId} {
+        allow list: if false;
+        allow get, create, update: if serial.size() >= 3;
+        allow delete: if false;
+      }
+    }
+
+    // أي مسار آخر مرفوض
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
