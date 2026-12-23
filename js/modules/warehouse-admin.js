@@ -6,7 +6,7 @@
 (function (global) {
     'use strict';
 
-    var ADMIN_VERSION = '1.0.5';
+    var ADMIN_VERSION = '1.0.6';
     var UNITS = ['قطعة', 'كرتونة', 'كيس', 'علبة', 'زجاجة', 'كيلو', 'لتر', 'دستة', 'باكو', 'شوال'];
     var LS_SERIAL_KEY = 'bayan_wh_admin_serial_v1';
     var LS_PIN_HASH_PREFIX = 'bayan_wh_admin_pin_hash_';
@@ -50,6 +50,7 @@
         logType: 'all',
         logQuery: '',
         editingItemId: null,
+        flashKey: '',
         draftPhotoData: '',
         moveItemId: null,
         moveType: 'in', // 'in' | 'adjust'
@@ -383,7 +384,7 @@
             '  <div class="wa-kpi amber" style="cursor:pointer;" onclick="window.BayanWarehouseAdmin.jumpToAlerts()"><div class="wa-kpi-label"><i class="fa-solid fa-triangle-exclamation"></i> خلص أو قرب يخلص</div><div class="wa-kpi-val">' + fmtNum(rep.alertCount) + '</div><div class="wa-kpi-sub">خلصان: ' + fmtNum(rep.outOfStockCount) + ' • قليل: ' + fmtNum(rep.lowStockCount) + '</div></div>' +
             '  <div class="wa-kpi green"><div class="wa-kpi-label"><i class="fa-solid fa-arrow-down"></i> دخل / خرج النهاردة</div><div class="wa-kpi-val">+' + fmtNum(rep.todayIn) + ' / -' + fmtNum(rep.todayOut) + '</div><div class="wa-kpi-sub">وارد وصادر اليوم لحظيًا</div></div>' +
             '  <div class="wa-kpi"><div class="wa-kpi-label"><i class="fa-solid fa-coins"></i> قيمة المخزن بالتكلفة</div><div class="wa-kpi-val" style="font-size:16px;">' + (st.canViewCostValue === false ? '🔒 مخفية للخصوصية' : (rep.costPricedCount > 0 ? ('تكلفة: ' + fmtNum(rep.totalCostValue) + ' ج.م') : 'بدون أسعار بعد')) + '</div><div class="wa-kpi-sub">' + (rep.sellPricedCount > 0 ? ('سعر البيع: ' + fmtNum(rep.totalSellValue) + ' ج.م') : 'ضيف الأسعار في الأصناف') + '</div>' +
-            '  <button type="button" class="wa-btn" style="margin-top:8px;" onclick="window.BayanWarehouseAdmin.toggleCostValue()">' + (st.settings && st.settings.showCostValue === false ? '👁️ إظهار قيمة المخزن بالتكلفة على كل الأجهزة' : '🙈 إخفاء قيمة المخزن بالتكلفة عن كل الأجهزة') + '</button></div>' +
+            '  <div style="margin-top:8px;" class="' + (state.flashKey === 'global-cost' ? 'wa-flash' : '') + '">' + checkRow(!(st.settings && st.settings.showCostValue === false), 'إظهار قيمة المخزن بالتكلفة على كل الأجهزة', '👁️ ظاهرة', '🙈 مخفية', 'window.BayanWarehouseAdmin.toggleCostValue()') + '</div></div>' +
             '</div>' +
 
             // Tabs
@@ -492,6 +493,17 @@
     function showMoreItems() { state.itemsLimit += 120; renderAdminShell(); }
 
 
+    function checkRow(on, label, onWord, offWord, onclick) {
+        return '<button type="button" class="wa-check-row ' + (on ? 'on' : 'off') + '" role="checkbox" aria-checked="' + (on ? 'true' : 'false') + '" onclick="' + onclick + '">' +
+            '<span class="wa-check-box">' + (on ? '✓' : '') + '</span>' +
+            '<span class="wa-check-label">' + label + '</span>' +
+            '<span class="wa-state-pill ' + (on ? 'on' : 'off') + '">' + (on ? onWord : offWord) + '</span></button>';
+    }
+    function flash(key) {
+        state.flashKey = key;
+        setTimeout(function () { if (state.flashKey === key) { state.flashKey = ''; } }, 3400);
+    }
+
     function renderDevicesTab(st) {
         var devices = st.devices || [];
         var onlineCount = devices.filter(function (d) { return core().isDeviceOnline(d); }).length;
@@ -506,28 +518,35 @@
         devices.forEach(function (d) {
             var online = core().isDeviceOnline(d);
             var typeLabel = d.appType === 'admin' ? '👑 لوحة التحكم' : (d.appType === 'desktop' ? '💻 كمبيوتر' : '📱 موبايل');
-            var statusLabel = d.status === 'approved' ? '✅ مقبول' : (d.status === 'rejected' ? '⛔ مرفوض / موقوف' : '⏳ مستني موافقة');
+            var statusBadge = d.status === 'approved'
+                ? '<span class="wa-status-badge approved">✅ مقبول</span>'
+                : (d.status === 'rejected'
+                    ? '<span class="wa-status-badge rejected">⛔ مرفوض / موقوف</span>'
+                    : '<span class="wa-status-badge pending">⏳ مستني موافقة</span>');
             var perms = d.permissions || {};
-            html += '<div class="wa-mov-row"><div class="wa-mov-top">' +
+            html += '<div class="wa-mov-row' + (state.flashKey === 'device-' + d.id ? ' wa-flash' : '') + '"><div class="wa-mov-top">' +
                 '<strong>' + esc(d.name || 'جهاز بدون اسم') + '</strong>' +
                 '<span class="wa-badge ' + (online ? 'ok' : 'low') + '">' + (online ? '🟢 متصل دلوقتي' : '⚪ مش متصل') + '</span></div>' +
-                '<div class="wa-mov-meta"><span>' + typeLabel + '</span><span>' + statusLabel + '</span>' +
+                '<div class="wa-mov-meta"><span>' + typeLabel + '</span>' + statusBadge +
                 '<span>آخر ظهور: ' + esc(fmtDateTime(d.lastSeenAt)) + '</span></div>';
             if (d.appType !== 'admin') {
                 html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">';
-                if (d.status !== 'approved') {
-                    html += '<button type="button" class="wa-btn in" onclick="window.BayanWarehouseAdmin.setDeviceStatus(\'' + esc(d.id) + '\',\'approved\')">✅ موافقة على الجهاز</button>';
+                if (d.status === 'pending') {
+                    html += '<button type="button" class="wa-btn approve" onclick="window.BayanWarehouseAdmin.setDeviceStatus(\'' + esc(d.id) + '\',\'approved\')">✅ موافقة على الجهاز</button>' +
+                        '<button type="button" class="wa-btn reject" onclick="window.BayanWarehouseAdmin.setDeviceStatus(\'' + esc(d.id) + '\',\'rejected\')">⛔ رفض الجهاز</button>';
+                } else if (d.status === 'approved') {
+                    html += '<button type="button" class="wa-btn reject" onclick="window.BayanWarehouseAdmin.setDeviceStatus(\'' + esc(d.id) + '\',\'rejected\')">⛔ إيقاف الجهاز</button>';
+                } else {
+                    html += '<button type="button" class="wa-btn reapprove" onclick="window.BayanWarehouseAdmin.setDeviceStatus(\'' + esc(d.id) + '\',\'approved\')">🔄 إعادة قبول الجهاز</button>';
                 }
-                if (d.status !== 'rejected') {
-                    html += '<button type="button" class="wa-btn danger" onclick="window.BayanWarehouseAdmin.setDeviceStatus(\'' + esc(d.id) + '\',\'rejected\')">⛔ رفض / إيقاف</button>';
-                }
-                html += '<button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.toggleDevicePermission(\'' + esc(d.id) + '\',\'viewCostValue\')">' +
-                    (perms.viewCostValue === false ? '👁️ إظهار قيمة المخزن بالتكلفة للجهاز ده' : '🙈 إخفاء قيمة المخزن بالتكلفة عن الجهاز ده') + '</button>' +
-                    '<button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.toggleDevicePermission(\'' + esc(d.id) + '\',\'withdraw\')">' +
-                    (perms.withdraw === false ? '✅ السماح بالسحب من الجهاز ده' : '🔒 منع السحب من الجهاز ده') + '</button>' +
+                html += '</div><div class="wa-perm-list">' +
+                    checkRow(perms.viewCostValue !== false, 'عرض قيمة المخزن بالتكلفة للجهاز ده', 'مفعّل', 'مش مفعّل',
+                        'window.BayanWarehouseAdmin.toggleDevicePermission(\'' + esc(d.id) + '\',\'viewCostValue\')') +
+                    checkRow(perms.withdraw !== false, 'السحب من المخزن من الجهاز ده', 'مفعّل', 'مش مفعّل',
+                        'window.BayanWarehouseAdmin.toggleDevicePermission(\'' + esc(d.id) + '\',\'withdraw\')') +
                     '</div>' +
-                    '<div style="margin-top:8px;line-height:1.9;">قيمة المخزن بالتكلفة: <strong>' + (perms.viewCostValue === false ? 'مخفية عن الجهاز ده' : 'ظاهرة للجهاز ده (لو الإعداد العام مفتوح)') + '</strong>' +
-                    ' • السحب: <strong>' + (perms.withdraw === false ? 'ممنوع' : 'مسموح') + '</strong></div>';
+                    (st.settings && st.settings.showCostValue === false
+                        ? '<div style="margin-top:6px;font-weight:800;">🙈 ملحوظة: الإظهار العام مقفول من فوق، فالقيمة مخفية عن الكل مهما كانت علامة الصح هنا.</div>' : '');
             }
             html += '</div>';
         });
@@ -540,6 +559,7 @@
         showToast(res.ok
             ? (show ? '🙈 اتخفت قيمة المخزن بالتكلفة عن كل الأجهزة' : '👁️ بقت قيمة المخزن بالتكلفة ظاهرة على كل الأجهزة')
             : ('⚠️ ' + (res.message || 'تعذر حفظ الإعداد')), res.ok ? 'success' : 'error');
+        if (res.ok) flash('global-cost');
         renderAdminShell();
     }
 
@@ -548,6 +568,7 @@
         showToast(res.ok
             ? (status === 'approved' ? '✅ اتوافق على الجهاز وهيقدر يشوف المخزن' : '⛔ اتوقف الجهاز ومش هيشوف بيانات المخزن')
             : ('⚠️ ' + (res.message || 'تعذر الحفظ')), res.ok ? 'success' : 'error');
+        if (res.ok) flash('device-' + deviceId);
         renderAdminShell();
     }
 
@@ -557,8 +578,9 @@
         var patch = {};
         patch[field] = !(device.permissions && device.permissions[field] !== false);
         var res = await initAdminSyncClient().setDevicePermissions(deviceId, patch);
-        showToast(res.ok ? '✅ اتحفظت صلاحية الجهاز' : ('⚠️ ' + (res.message || 'تعذر الحفظ')),
+        showToast(res.ok ? (patch[field] ? '✅ اتفعّلت الصلاحية وبقى جنبها علامة صح' : '⛔ اتلغت الصلاحية واتشالت علامة الصح') : ('⚠️ ' + (res.message || 'تعذر الحفظ')),
             res.ok ? 'success' : 'error');
+        if (res.ok) flash('device-' + deviceId);
         renderAdminShell();
     }
 

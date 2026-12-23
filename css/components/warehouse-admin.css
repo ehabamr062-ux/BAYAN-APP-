@@ -632,3 +632,34 @@ html, body {
 .wa-quick-table tbody tr { border-bottom: 2px solid rgba(0,0,0,.14); }
 .wa-quick-table tbody tr:nth-child(even) { background: rgba(5,150,105,.06); }
 .wa-quick-table td { padding-top: 10px; padding-bottom: 10px; vertical-align: middle; }
+
+/* Clear checkbox toggles + device status (Amr feedback: buttons were confusing) */
+.wa-check-row{display:flex;align-items:center;gap:10px;width:100%;text-align:right;background:var(--wa-soft);border:1.5px solid var(--wa-border-strong);border-radius:12px;padding:10px 12px;cursor:pointer;font-family:inherit;font-size:13.5px;font-weight:800;color:var(--wa-text)}
+.wa-check-row.on{border-color:#059669;background:#ecfdf5}
+.wa-check-row.off{border-color:#fca5a5;background:#fef2f2}
+.wa-check-box{flex-shrink:0;width:26px;height:26px;border-radius:7px;border:2px solid #94a3b8;background:#fff;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:16px;font-weight:900;line-height:1}
+.wa-check-row.on .wa-check-box{background:#059669;border-color:#047857}
+.wa-check-label{flex:1;line-height:1.5}
+.wa-state-pill{flex-shrink:0;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:900;white-space:nowrap}
+.wa-state-pill.on{background:#059669;color:#fff}
+.wa-state-pill.off{background:#dc2626;color:#fff}
+.wa-status-badge{display:inline-flex;align-items:center;gap:5px;padding:4px 11px;border-radius:999px;font-size:12.5px;font-weight:900;white-space:nowrap;border:1.5px solid}
+.wa-status-badge.approved{background:#d1fae5;color:#065f46;border-color:#059669}
+.wa-status-badge.pending{background:#fef3c7;color:#92400e;border-color:#d97706}
+.wa-status-badge.rejected{background:#fee2e2;color:#991b1b;border-color:#dc2626}
+.wa-btn.approve{background:#059669;border-color:#047857;color:#fff}
+.wa-btn.reject{background:#dc2626;border-color:#b91c1c;color:#fff}
+.wa-btn.reapprove{background:#2563eb;border-color:#1d4ed8;color:#fff}
+.wa-perm-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+@keyframes waFlash{0%{box-shadow:0 0 0 3px #f59e0b}100%{box-shadow:0 0 0 0 transparent}}
+.wa-flash{animation:waFlash 1.6s ease-out 2}
+@media (prefers-color-scheme:dark){
+.wa-check-row{color:#f1f5f9}
+.wa-check-row.on{background:#064e3b;border-color:#10b981}
+.wa-check-row.off{background:#450a0a;border-color:#ef4444}
+.wa-check-box{background:#1e293b;border-color:#64748b}
+.wa-check-row.on .wa-check-box{background:#059669}
+.wa-status-badge.approved{background:#064e3b;color:#a7f3d0}
+.wa-status-badge.pending{background:#451a03;color:#fde68a}
+.wa-status-badge.rejected{background:#450a0a;color:#fecaca}
+}
