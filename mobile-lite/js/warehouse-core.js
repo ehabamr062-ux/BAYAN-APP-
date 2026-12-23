@@ -838,7 +838,7 @@
     // it can query pushStatus == 'pending_server', respect audience /
     // excludeDeviceId / scheduledFor, send Web Push, then mark pushStatus.
     // Until that server exists, delivery is in-app + browser-while-open only.
-    var NOTIFICATION_TYPES = ['new_product', 'owner_message', 'alert'];
+    var NOTIFICATION_TYPES = ['new_product', 'owner_message', 'alert', 'shortage'];
 
     function sanitizeWarehouseNotification(raw, now) {
         var n = raw && typeof raw === 'object' ? raw : {};
@@ -878,7 +878,69 @@
     function notificationTypeLabel(type) {
         if (type === 'new_product') return 'منتج جديد';
         if (type === 'owner_message') return 'رسالة من صاحب المحل';
+        if (type === 'shortage') return 'نواقص جديدة';
         return 'تنبيه';
+    }
+
+
+    // ---- Shared shortages («النواقص») pure logic ----
+    // Stored at users/{serial}/shared_shortages/{id}; read receipts at
+    // users/{serial}/shared_shortage_reads/{deviceId}.
+    function sanitizeShortageItem(raw, now) {
+        var n = raw && typeof raw === 'object' ? raw : {};
+        var ts = n.createdAt || isoNow(now);
+        return {
+            id: String(n.id || generateId('shortage')),
+            text: String(n.text || '').trim().slice(0, 300),
+            sortOrder: Number.isFinite(Number(n.sortOrder)) ? Number(n.sortOrder) : 0,
+            done: Boolean(n.done),
+            doneByDeviceId: String(n.doneByDeviceId || ''),
+            doneByName: String(n.doneByName || '').trim(),
+            doneAt: n.doneAt || null,
+            createdByDeviceId: String(n.createdByDeviceId || ''),
+            createdByName: String(n.createdByName || '').trim(),
+            createdByAppType: ['admin','mobile','desktop'].indexOf(n.createdByAppType) !== -1 ? n.createdByAppType : 'mobile',
+            createdAt: ts,
+            updatedAt: n.updatedAt || ts,
+            deleted: Boolean(n.deleted),
+            deletedAt: n.deletedAt || null,
+            deletedByName: String(n.deletedByName || '').trim()
+        };
+    }
+    function parseShortageLines(text) {
+        var seen = {}, out = [];
+        String(text || '').split(/\r?\n|،|;/).forEach(function (line) {
+            var clean = String(line || '').trim()
+                .replace(/^[-•*]+\s*/, '')
+                .replace(/^[0-9٠-٩]+\s*[).\-:：]\s*/, '')
+                .trim().slice(0, 300);
+            if (!clean) return;
+            var key = normalizeArabic(clean);
+            if (seen[key]) return;
+            seen[key] = true; out.push(clean);
+        });
+        return out.slice(0, 100);
+    }
+    function sortShortages(list) {
+        return (Array.isArray(list) ? list.slice() : [])
+            .filter(function (i) { return i && !i.deleted && i.text; })
+            .sort(function (a, b) {
+                if (Boolean(a.done) !== Boolean(b.done)) return a.done ? 1 : -1;
+                var d = Number(a.sortOrder || 0) - Number(b.sortOrder || 0);
+                if (d) return d;
+                return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+            });
+    }
+    function sanitizeShortageRead(raw, now) {
+        var n = raw && typeof raw === 'object' ? raw : {};
+        return {
+            id: String(n.id || n.deviceId || ''),
+            deviceId: String(n.deviceId || n.id || ''),
+            deviceName: String(n.deviceName || '').trim() || 'جهاز',
+            appType: ['admin','mobile','desktop'].indexOf(n.appType) !== -1 ? n.appType : 'mobile',
+            lastReadAt: n.lastReadAt || isoNow(now),
+            readCount: Math.max(0, Number(n.readCount || 0) || 0)
+        };
     }
 
     var FIRESTORE_FREE_BYTES = 1024 * 1024 * 1024; // 1 GiB Spark free tier
@@ -961,6 +1023,10 @@
         sanitizeWarehouseNotification: sanitizeWarehouseNotification,
         canDeviceReceiveNotification: canDeviceReceiveNotification,
         notificationTypeLabel: notificationTypeLabel,
+        sanitizeShortageItem: sanitizeShortageItem,
+        parseShortageLines: parseShortageLines,
+        sortShortages: sortShortages,
+        sanitizeShortageRead: sanitizeShortageRead,
         FIRESTORE_FREE_BYTES: FIRESTORE_FREE_BYTES,
         estimateStorageUsage: estimateStorageUsage,
         formatBytes: formatBytes

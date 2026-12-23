@@ -37,6 +37,7 @@
     function typeIcon(type) {
         if (type === 'new_product') return '📦';
         if (type === 'owner_message') return '👑';
+        if (type === 'shortage') return '🧾';
         return '⚠️';
     }
 

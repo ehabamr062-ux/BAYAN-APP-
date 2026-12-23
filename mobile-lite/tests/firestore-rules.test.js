@@ -23,12 +23,13 @@ function block(collection) {
 // 1) Every current collection is present, nested under users/{serial}.
 for (const col of ['accounting', 'devices', 'warehouse_items', 'warehouse_movements',
     'warehouse_photos', 'warehouse_meta', 'warehouse_settings',
-    'warehouse_devices', 'warehouse_notifications']) {
+    'warehouse_devices', 'warehouse_notifications',
+    'shared_shortages', 'shared_shortage_reads']) {
     block(col);
 }
 assert.ok(rules.includes('match /users/{serial}'));
 assert.ok(rules.includes('match /{document=**}'), 'catch-all deny present');
-console.log('ok - all nine collections covered under users/{serial}');
+console.log('ok - all eleven collections covered under users/{serial}');
 
 // 2) Shapes the code writes must pass the stated checks.
 const notif = core.sanitizeWarehouseNotification({
@@ -45,7 +46,7 @@ for (const field of ['title', 'body', 'type', 'audience', 'createdByDeviceId',
     assert.ok(notifBlock.includes('request.resource.data.' + field),
         'notification rule checks ' + field);
 }
-assert.ok(notifBlock.includes("hasOnly(['pushStatus', 'pushSentAt', 'pushError'])"),
+assert.ok(notifBlock.includes("hasOnly(['pushStatus', 'pushSentAt', 'pushError', 'pushDeliveredCount', 'pushResult'])"),
     'push server status update allowed');
 
 const device = core.sanitizeWarehouseDevice({ id: 'd1', appType: 'mobile', status: 'pending' });
@@ -81,7 +82,7 @@ console.log('ok - reviewed rule conflicts stay fixed');
 // 4) Hard deletes of warehouse history stay denied; shop list denied.
 for (const col of ['warehouse_items', 'warehouse_movements', 'warehouse_photos',
     'warehouse_meta', 'warehouse_settings', 'warehouse_devices',
-    'warehouse_notifications', 'accounting']) {
+    'warehouse_notifications', 'accounting', 'shared_shortages', 'shared_shortage_reads']) {
     assert.ok(block(col).includes('allow delete: if false') ||
         block(col).includes('delete: if false'), col + ' delete denied');
 }
@@ -95,3 +96,9 @@ for (const needle of ['Rules Playground', 'التراجع', 'لم تُنشر', '
 console.log('ok - risks/playground/rollback companion doc present');
 
 console.log('\n5 firestore rules tests passed');
+
+// 5) Shared shortages + read receipts + shortage notification type.
+assert.ok(notifBlock.includes("'shortage'"), 'shortage notification type allowed');
+assert.ok(block('shared_shortages').includes('request.resource.data.text is string'));
+assert.ok(block('shared_shortage_reads').includes('request.resource.data.lastReadAt is string'));
+console.log('ok - shared shortages and read receipts covered');

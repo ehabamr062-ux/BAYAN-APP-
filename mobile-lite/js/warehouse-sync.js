@@ -10,6 +10,8 @@
 //     approval status & per-device permissions)
 //   - users/{serial}/warehouse_notifications/{notificationId} (owner/product
 //     notifications; in-app + browser while open until a push server exists)
+//   - users/{serial}/shared_shortages/{id} («النواقص» shared list)
+//   - users/{serial}/shared_shortage_reads/{deviceId} (who read it)
 (function (global) {
     'use strict';
 
@@ -112,6 +114,8 @@
         var unsubDevices = null;
         var unsubOwnDevice = null;
         var unsubNotifications = null;
+        var unsubShortages = null;
+        var unsubShortageReads = null;
         var heartbeatTimer = null;
         var settingsDevicesSerial = '';
         var settingsRetryTimer = null;
@@ -125,6 +129,8 @@
         var cloudMovementsMap = {};
         var cloudPhotosMap = {};
         var cloudNotificationsMap = {};
+        var cloudShortagesMap = {};
+        var cloudShortageReadsMap = {};
         var notificationsBaselineReady = false;
         var knownNotificationIds = {};
         var isFlushing = false;
@@ -254,6 +260,26 @@
             return role === 'admin' || core.deviceAccessState(currentDevice) === 'approved';
         }
 
+
+        function mergedShortages(serial) {
+            var map = Object.assign({}, cloudShortagesMap);
+            pendingOpsFor(serial).forEach(function (op) {
+                if (op.opType === 'add_shortages') (op.items || []).forEach(function (i) { map[i.id] = i; });
+                if (op.opType === 'patch_shortages') (op.patches || []).forEach(function (pt) {
+                    if (map[pt.id]) map[pt.id] = Object.assign({}, map[pt.id], pt.patch);
+                });
+            });
+            return core.sortShortages(Object.keys(map).map(function (k) { return core.sanitizeShortageItem(map[k]); }));
+        }
+        function shortageReadsList() {
+            return Object.keys(cloudShortageReadsMap).map(function (k) {
+                return core.sanitizeShortageRead(cloudShortageReadsMap[k]);
+            }).filter(function (r) { return r.deviceId; })
+              .sort(function (a,b){ return String(b.lastReadAt||'').localeCompare(String(a.lastReadAt||'')); });
+        }
+        function actorName() {
+            return (currentDevice && currentDevice.name) || suggestedDeviceName();
+        }
         function getMergedState() {
             var serial = activeSerial || currentSerial();
             var pending = pendingOpsFor(serial);
@@ -268,6 +294,7 @@
                     deviceStatus: core.deviceAccessState(currentDevice),
                     deviceNeedsName: deviceNeedsName,
                     notifications: [], unreadNotificationCount: 0,
+                    shortages: [], shortageReads: [], shortageReaderCount: 0,
                     canViewCostValue: false, canWithdraw: false
                 };
             }
@@ -318,7 +345,10 @@
                 notifications: notifications,
                 unreadNotificationCount: notifications.filter(function (n) { return !n.read; }).length,
                 canViewCostValue: core.canViewCostValue(warehouseSettings, currentDevice),
-                canWithdraw: core.canDeviceWithdraw(currentDevice)
+                canWithdraw: core.canDeviceWithdraw(currentDevice),
+                shortages: mergedShortages(serial),
+                shortageReads: shortageReadsList(),
+                shortageReaderCount: shortageReadsList().length
             };
         }
 
@@ -665,6 +695,7 @@
             var movsCol = userRef.collection('warehouse_movements');
             var photosCol = userRef.collection('warehouse_photos');
             var notificationsCol = userRef.collection('warehouse_notifications');
+            var shortagesCol = userRef.collection('shared_shortages');
 
             if (op.opType === 'add_photo') {
                 var photoRef = photosCol.doc(op.photo.id);
@@ -807,6 +838,30 @@
                 return { ok: true };
             }
 
+
+            if (op.opType === 'add_shortages') {
+                var notif = op.notification ? core.sanitizeWarehouseNotification(op.notification) : null;
+                await db.runTransaction(async function (tx) {
+                    var snaps = [];
+                    for (var i = 0; i < (op.items || []).length; i++) snaps.push(await tx.get(shortagesCol.doc(op.items[i].id)));
+                    var nSnap = notif ? await tx.get(notificationsCol.doc(notif.id)) : null;
+                    (op.items || []).forEach(function (item, idx) {
+                        if (!snaps[idx].exists) tx.set(shortagesCol.doc(item.id), core.sanitizeShortageItem(item));
+                    });
+                    if (notif && (!nSnap || !nSnap.exists)) tx.set(notificationsCol.doc(notif.id), notif);
+                });
+                return { ok: true };
+            }
+            if (op.opType === 'patch_shortages') {
+                await db.runTransaction(async function (tx) {
+                    var snaps = [];
+                    for (var i = 0; i < (op.patches || []).length; i++) snaps.push(await tx.get(shortagesCol.doc(op.patches[i].id)));
+                    (op.patches || []).forEach(function (pt, idx) {
+                        if (snaps[idx].exists) tx.set(shortagesCol.doc(pt.id), pt.patch, { merge: true });
+                    });
+                });
+                return { ok: true };
+            }
             return { ok: true };
         }
 
@@ -867,6 +922,9 @@
             if (unsubMovements) { try { unsubMovements(); } catch (e) {} unsubMovements = null; }
             if (unsubPhotos) { try { unsubPhotos(); } catch (e) {} unsubPhotos = null; }
             if (unsubNotifications) { try { unsubNotifications(); } catch (e) {} unsubNotifications = null; }
+            if (unsubShortages) { try { unsubShortages(); } catch (e) {} unsubShortages = null; }
+            if (unsubShortageReads) { try { unsubShortageReads(); } catch (e) {} unsubShortageReads = null; }
+            cloudShortagesMap = {}; cloudShortageReadsMap = {};
             notificationsBaselineReady = false;
             knownNotificationIds = {};
             cloudNotificationsMap = {};
@@ -980,6 +1038,23 @@
                 }
             );
 
+
+            unsubShortages = userRef.collection('shared_shortages').onSnapshot(function (snap) {
+                var next = {};
+                snap.forEach(function (doc) {
+                    var d = core.sanitizeShortageItem(Object.assign({}, doc.data() || {}, { id: doc.id }));
+                    next[d.id] = d;
+                });
+                cloudShortagesMap = next; isConnected = true; emitState();
+            }, function (err) { console.warn('[WarehouseSync] Shortages listener error:', err); emitState(); });
+            unsubShortageReads = userRef.collection('shared_shortage_reads').onSnapshot(function (snap) {
+                var next = {};
+                snap.forEach(function (doc) {
+                    var d = core.sanitizeShortageRead(Object.assign({}, doc.data() || {}, { id: doc.id }));
+                    if (d.deviceId) next[d.deviceId] = d;
+                });
+                cloudShortageReadsMap = next; emitState();
+            }, function (err) { console.warn('[WarehouseSync] Shortage reads listener error:', err); });
             flushQueue();
         }
 
@@ -991,7 +1066,7 @@
                 cloudItemsMap = {};
                 cloudMovementsMap = {};
                 cloudPhotosMap = {};
-                cloudNotificationsMap = {};
+                cloudNotificationsMap = {}; cloudShortagesMap = {}; cloudShortageReadsMap = {};
                 currentDevice = null;
                 devicesMap = {};
                 emitState();
@@ -1112,7 +1187,7 @@
             cloudItemsMap = {};
             cloudMovementsMap = {};
             cloudPhotosMap = {};
-            cloudNotificationsMap = {};
+            cloudNotificationsMap = {}; cloudShortagesMap = {}; cloudShortageReadsMap = {};
             currentDevice = null;
             devicesMap = {};
             warehouseSettings = core.normalizeWarehouseSettings(null);
@@ -1719,6 +1794,96 @@
             }
         }
 
+
+        async function addShortages(text) {
+            var serial = activeSerial || currentSerial();
+            if (!serial) return { ok:false, message:'سجّل الدخول بالسيريال الأول' };
+            if (!accessApproved()) return { ok:false, message:'الجهاز ده لسه مستني موافقة صاحب المحل' };
+            var lines = core.parseShortageLines(text);
+            if (!lines.length) return { ok:false, message:'اكتب صنف ناقص واحد على الأقل، كل صنف في سطر' };
+            var existing = mergedShortages(serial);
+            var maxOrder = existing.reduce(function(m,i){return Math.max(m,Number(i.sortOrder||0));},0);
+            var now = new Date().toISOString();
+            var items = lines.map(function(line, idx){
+                return core.sanitizeShortageItem({ text:line, sortOrder:maxOrder+idx+1,
+                    createdByDeviceId: localDeviceId(), createdByName: actorName(),
+                    createdByAppType: appType, createdAt: now, updatedAt: now }, now);
+            });
+            var notification = buildNotification({
+                title: 'نواقص جديدة في المحل (' + items.length + ')',
+                body: items.slice(0,10).map(function(i,idx){return (idx+1)+'. '+i.text;}).join('\n') +
+                    (items.length>10 ? '\nوغيرهم '+(items.length-10)+' صنف — افتح النواقص وشوف الكل' : ''),
+                type:'shortage', createdAt:now, createdBy:actorName(),
+                dedupeKey:'shortage:'+items[0].id });
+            notification.dedupeKey = 'shortage:' + items[0].id;
+            enqueueOp({ opId:core.generateId('wh_op'), opType:'add_shortages', serial:serial,
+                items:items, notification:notification, createdAt:now });
+            emitState();
+            var synced = await flushQueue();
+            return { ok:true, added:items.length, items:items, synced:synced };
+        }
+        async function patchShortages(patches) {
+            var serial = activeSerial || currentSerial();
+            if (!serial) return { ok:false, message:'سجّل الدخول بالسيريال الأول' };
+            if (!accessApproved()) return { ok:false, message:'الجهاز ده لسه مستني موافقة صاحب المحل' };
+            enqueueOp({ opId:core.generateId('wh_op'), opType:'patch_shortages', serial:serial,
+                patches:patches, createdAt:new Date().toISOString() });
+            emitState();
+            var synced = await flushQueue();
+            return { ok:true, synced:synced };
+        }
+        async function toggleShortage(id, done) {
+            var now = new Date().toISOString();
+            return patchShortages([{ id:String(id), patch:{
+                done:Boolean(done),
+                doneByDeviceId: done ? localDeviceId() : '',
+                doneByName: done ? actorName() : '',
+                doneAt: done ? now : null, updatedAt:now } }]);
+        }
+        async function deleteShortage(id) {
+            var denied = requireAdmin('حذف صنف من النواقص'); if (denied) return denied;
+            var now = new Date().toISOString();
+            return patchShortages([{ id:String(id), patch:{ deleted:true, deletedAt:now,
+                deletedByName:actorName(), updatedAt:now } }]);
+        }
+        async function clearDoneShortages() {
+            var denied = requireAdmin('مسح النواقص اللي اتجابت'); if (denied) return denied;
+            var now = new Date().toISOString();
+            var patches = mergedShortages(activeSerial || currentSerial())
+                .filter(function(i){return i.done;})
+                .map(function(i){return {id:i.id,patch:{deleted:true,deletedAt:now,deletedByName:actorName(),updatedAt:now}};});
+            if (!patches.length) return { ok:false, message:'مفيش نواقص متعلم عليها إنها اتجابت' };
+            var res = await patchShortages(patches);
+            res.cleared = patches.length; return res;
+        }
+        async function moveShortage(id, dir) {
+            var denied = requireAdmin('ترتيب النواقص'); if (denied) return denied;
+            var list = mergedShortages(activeSerial || currentSerial()).filter(function(i){return !i.done;});
+            var idx = list.findIndex(function(i){return i.id===String(id);});
+            var other = idx + (dir === 'up' ? -1 : 1);
+            if (idx < 0 || other < 0 || other >= list.length) return { ok:false, message:'الصنف ده في أول أو آخر القائمة' };
+            var now = new Date().toISOString();
+            return patchShortages([
+                { id:list[idx].id, patch:{ sortOrder:Number(list[other].sortOrder||0), updatedAt:now } },
+                { id:list[other].id, patch:{ sortOrder:Number(list[idx].sortOrder||0), updatedAt:now } }]);
+        }
+        async function markShortagesRead() {
+            var serial = activeSerial || currentSerial();
+            if (!serial || !accessApproved()) return { ok:false };
+            var now = new Date().toISOString();
+            var prev = cloudShortageReadsMap[localDeviceId()] || {};
+            var rec = core.sanitizeShortageRead({ id:localDeviceId(), deviceId:localDeviceId(),
+                deviceName:actorName(), appType:appType, lastReadAt:now,
+                readCount:Number(prev.readCount||0)+1 }, now);
+            cloudShortageReadsMap[rec.deviceId] = rec; emitState();
+            var db = typeof getDb === 'function' ? getDb() : null;
+            if (!db || (typeof navigator !== 'undefined' && !navigator.onLine)) return { ok:true, synced:false };
+            try {
+                await db.collection('users').doc(serial).collection('shared_shortage_reads')
+                    .doc(rec.deviceId).set(rec, { merge:true });
+                return { ok:true, synced:true };
+            } catch (e) { return { ok:true, synced:false }; }
+        }
         function getLastActor() {
             return localStorage.getItem(ACTOR_KEY) || '';
         }
@@ -1748,6 +1913,12 @@
             sendNotification: sendNotification,
             markNotificationRead: markNotificationRead,
             markAllNotificationsRead: markAllNotificationsRead,
+            addShortages: addShortages,
+            toggleShortage: toggleShortage,
+            deleteShortage: deleteShortage,
+            clearDoneShortages: clearDoneShortages,
+            moveShortage: moveShortage,
+            markShortagesRead: markShortagesRead,
             compressImageFile: compressImageFile
         };
     }

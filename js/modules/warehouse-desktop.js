@@ -97,6 +97,7 @@
                 if (global.BayanWarehouseNotificationsUI) {
                     global.BayanWarehouseNotificationsUI.update('desktop', st);
                 }
+                if (global.BayanSharedNotes) global.BayanSharedNotes.update('desktop', st);
                 if (state.isOpen || costFlipped) render(true);
                 updateHeaderButtonBadge();
             },
@@ -118,6 +119,9 @@
                 }
             }
         });
+        if (global.BayanSharedNotes) {
+            global.BayanSharedNotes.attach('desktop', syncClient, { toast: notify, state: state.syncState });
+        }
         if (global.BayanWarehouseNotificationsUI) {
             global.BayanWarehouseNotificationsUI.attach('desktop', syncClient, {
                 iconUrl: 'icons/icon-192x192.png',

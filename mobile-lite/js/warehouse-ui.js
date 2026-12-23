@@ -105,6 +105,7 @@
                 if (global.BayanWarehouseNotificationsUI) {
                     global.BayanWarehouseNotificationsUI.update('mobile', state);
                 }
+                if (global.BayanSharedNotes) global.BayanSharedNotes.update('mobile', state);
                 if (uiState.activeMainTab === 'warehouse' || costFlipped) {
                     renderWarehouseView();
                 }
@@ -133,6 +134,12 @@
         }
         if (global.BayanWarehouseReports) {
             global.BayanWarehouseReports.attach('mobile', uiState, renderWarehouseView);
+        }
+        if (global.BayanSharedNotes) {
+            global.BayanSharedNotes.attach('mobile', syncClient, {
+                toast: notify, state: uiState.syncState, containerId: 'mobile-notes-container'
+            });
+            global.BayanSharedNotes.renderInto('mobile', 'mobile-notes-container');
         }
         if (global.BayanWarehouseNotificationsUI) {
             global.BayanWarehouseNotificationsUI.attach('mobile', syncClient, {

@@ -6,7 +6,7 @@
 (function (global) {
     'use strict';
 
-    var ADMIN_VERSION = '1.0.11';
+    var ADMIN_VERSION = '1.0.14';
     var UNITS = ['قطعة', 'كرتونة', 'كيس', 'علبة', 'زجاجة', 'كيلو', 'لتر', 'دستة', 'باكو', 'شوال'];
     var LS_SERIAL_KEY = 'bayan_wh_admin_serial_v1';
     var LS_PIN_HASH_PREFIX = 'bayan_wh_admin_pin_hash_';
@@ -332,6 +332,7 @@
                 if (global.BayanWarehouseNotificationsUI) {
                     global.BayanWarehouseNotificationsUI.update('admin', st);
                 }
+                if (global.BayanSharedNotes) global.BayanSharedNotes.update('admin', st);
                 if (state.unlocked) renderAdminShell();
             },
             onNotification: function (notification, st) {
@@ -354,6 +355,12 @@
         });
         if (global.BayanWarehousePhotos) {
             global.BayanWarehousePhotos.attach('admin', syncClient, showToast, renderAdminShell);
+        }
+        if (global.BayanSharedNotes) {
+            global.BayanSharedNotes.attach('admin', syncClient, {
+                toast: showToast, state: state.syncState, admin: true,
+                containerId: 'wa-notes-container'
+            });
         }
         if (global.BayanWarehouseNotificationsUI) {
             global.BayanWarehouseNotificationsUI.attach('admin', syncClient, {
@@ -418,6 +425,7 @@
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'quick' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'quick\')"><i class="fa-solid fa-bolt"></i><span>إضافة سريعة</span></button>' +
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'devices' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'devices\')"><i class="fa-solid fa-mobile-screen"></i><span>الأجهزة المتصلة' + ((st.devices || []).filter(function (d) { return d.status === 'pending'; }).length ? ' (' + (st.devices || []).filter(function (d) { return d.status === 'pending'; }).length + ' مستني موافقة)' : '') + '</span></button>' +
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'notifications' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'notifications\')"><i class="fa-solid fa-bell"></i><span>إرسال إشعار' + (st.unreadNotificationCount ? ' (' + st.unreadNotificationCount + ' جديد)' : '') + '</span></button>' +
+            '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'notes' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'notes\')"><i class="fa-solid fa-note-sticky"></i><span>الملاحظات والنواقص' + ((st.shortages || []).filter(function (i) { return !i.done; }).length ? ' (' + (st.shortages || []).filter(function (i) { return !i.done; }).length + ' ناقص)' : '') + '</span></button>' +
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'storage' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'storage\')"><i class="fa-solid fa-database"></i><span>مساحة السيرفر</span></button>' +
             '</div>';
 
@@ -431,6 +439,8 @@
             html += renderDevicesTab(st);
         } else if (state.activeTab === 'notifications') {
             html += renderNotificationsTab(st);
+        } else if (state.activeTab === 'notes') {
+            html += '<div id="wa-notes-container"></div>';
         } else if (state.activeTab === 'storage') {
             html += renderStorageTab(st);
         } else if (state.activeTab === 'photos') {
@@ -444,6 +454,9 @@
 
         html += '</div>';
         shell.innerHTML = html;
+        if (state.activeTab === 'notes' && global.BayanSharedNotes) {
+            global.BayanSharedNotes.renderInto('admin', 'wa-notes-container');
+        }
         ensureModals();
     }
 
@@ -538,6 +551,7 @@
             { key: 'movements', label: '🔄 الحركات', docs: st.movements || [] },
             { key: 'devices', label: '📱 الأجهزة', docs: st.devices || [] },
             { key: 'notifications', label: '🔔 الإشعارات', docs: st.notifications || [] },
+            { key: 'shortages', label: '🧾 النواقص وقراءتها', docs: (st.shortages || []).concat(st.shortageReads || []) },
             { key: 'settings', label: '⚙️ الإعدادات', docs: st.settings ? [st.settings] : [] }
         ]);
         var pct = usage.percent;
@@ -880,7 +894,7 @@
     // ------------------------------------------------------------
     // Admin Actions
     // ------------------------------------------------------------
-    function setTab(t) { state.activeTab = t; renderAdminShell(); }
+    function setTab(t) { state.activeTab = t; if (t === 'notes' && global.BayanSharedNotes) global.BayanSharedNotes.openNotes('admin'); renderAdminShell(); }
     function setFilter(f) { state.stockFilter = f; renderAdminShell(); }
     function toggleSort() { state.sortBy = state.sortBy === 'alpha' ? 'low_stock' : 'alpha'; renderAdminShell(); }
     function jumpToAlerts() { state.activeTab = 'items'; state.stockFilter = 'low'; renderAdminShell(); }

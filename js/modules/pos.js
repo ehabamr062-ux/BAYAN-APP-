@@ -474,86 +474,33 @@
         };
 
         window.showAppNotesModal = function showAppNotesModal() {
-            const notesMode = localStorage.getItem('acc_notes_mode') || 'continuous';
-            const currentDateStr = document.getElementById('dateInput')?.value || new Date().toISOString().split('T')[0];
-            const storageKey = notesMode === 'daily' ? `acc_app_notes_${currentDateStr}` : 'acc_app_notes_global';
-
-            let savedNotes = localStorage.getItem(storageKey);
-            if (savedNotes === null && notesMode === 'continuous') {
-                savedNotes = localStorage.getItem('acc_app_notes') || '';
-            } else if (savedNotes === null) {
-                savedNotes = '';
-            }
-
-            const savedName = localStorage.getItem('acc_notes_box_name') || 'ملاحظاتي اليومية والمفكرة';
-            const savedFrameColor = localStorage.getItem('acc_notes_frame_color') || '#fbbf24';
-
-            // Remove existing overlay if any
             const existing = document.querySelector('.notes-modal-overlay');
             if (existing) existing.remove();
-
+            const savedName = localStorage.getItem('acc_notes_box_name') || 'الملاحظات والنواقص';
+            const frame = localStorage.getItem('acc_notes_frame_color') || '#fbbf24';
+            const dark = document.body.classList.contains('dark') ||
+                document.documentElement.classList.contains('dark');
             const overlay = document.createElement('div');
             overlay.className = 'modal-overlay notes-modal-overlay';
-            overlay.style.zIndex = '999999';
-            overlay.innerHTML = `
-            <div class="modal-box" style="width: 92vw; max-width: 720px; background: linear-gradient(145deg, #0f172a, #1e293b); border: 2.5px solid ${savedFrameColor}; box-shadow: 0 20px 60px rgba(0,0,0,0.8), 0 0 25px ${savedFrameColor}44; color: #fff; border-radius: 24px; padding: 24px; transition: all 0.3s ease;">
-                
-                <!-- Header -->
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 14px; gap: 10px; flex-wrap: wrap;">
-                    <div style="display:flex; align-items:center; gap:10px; flex: 1;">
-                        <span style="font-size:26px;">📝</span>
-                        <input type="text" id="notesBoxNameTitleInput" value="${savedName}" placeholder="اسم دفتر الملاحظات..." 
-                            style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); color: ${savedFrameColor}; font-size: 18px; font-weight: 800; font-family: 'El Messiri', sans-serif; padding: 6px 12px; border-radius: 12px; outline: none; width: 100%; max-width: 320px;"
-                            onchange="window.updateNotesTitle(this.value)">
-                    </div>
-
-                    <div style="display:flex; align-items:center; gap:8px;">
-                        <button onclick="window.toggleNotesSettingsPanel()" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; padding: 6px 12px; border-radius: 10px; font-size: 12px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 5px;">
-                            ⚙️ الإعدادات والإطار
-                        </button>
-                        <button class="btn ghost" style="color:#ef4444; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.3); border-radius:50%; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; cursor: pointer; font-weight: bold;" onclick="document.body.removeChild(this.closest('.modal-overlay'))">✕</button>
-                    </div>
-                </div>
-
-                <!-- Settings Box (Hidden by default) -->
-                <div id="notesSettingsPanel" style="display: none; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 14px; margin-bottom: 16px;">
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-                        <div>
-                            <label style="font-size: 12px; color: #94a3b8; font-weight: bold; display: block; margin-bottom: 6px;">📌 نظام حفظ الملاحظات:</label>
-                            <select id="notesModeSelect" onchange="window.changeNotesMode(this.value)" style="width: 100%; background: #0f172a; color: #fff; border: 1px solid #334155; padding: 8px; border-radius: 10px; font-weight: bold; font-size: 13px;">
-                                <option value="continuous" ${notesMode === 'continuous' ? 'selected' : ''}>🔄 مستمر ودائم (تظهر في كل الأيام)</option>
-                                <option value="daily" ${notesMode === 'daily' ? 'selected' : ''}>📅 يوم بيومه (تتغير تلقائياً مع كل تاريخ)</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label style="font-size: 12px; color: #94a3b8; font-weight: bold; display: block; margin-bottom: 6px;">🎨 لون وتصميم إطار النافذة:</label>
-                            <div style="display: flex; gap: 8px; align-items: center;">
-                                <button onclick="window.setNotesFrameColor('#fbbf24')" style="background: #fbbf24; border: none; width: 26px; height: 26px; border-radius: 50%; cursor: pointer;" title="ذهبي"></button>
-                                <button onclick="window.setNotesFrameColor('#10b981')" style="background: #10b981; border: none; width: 26px; height: 26px; border-radius: 50%; cursor: pointer;" title="زمردي"></button>
-                                <button onclick="window.setNotesFrameColor('#38bdf8')" style="background: #38bdf8; border: none; width: 26px; height: 26px; border-radius: 50%; cursor: pointer;" title="سماوي"></button>
-                                <button onclick="window.setNotesFrameColor('#c084fc')" style="background: #c084fc; border: none; width: 26px; height: 26px; border-radius: 50%; cursor: pointer;" title="بنفسجي"></button>
-                                <button onclick="window.setNotesFrameColor('#f87171')" style="background: #f87171; border: none; width: 26px; height: 26px; border-radius: 50%; cursor: pointer;" title="أحمر"></button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Textarea Area -->
-                <div style="margin-bottom: 18px;">
-                    <textarea id="appNotesTextarea" rows="12" style="width: 100%; padding: 16px; border-radius: 16px; border: 1.5px solid rgba(255,255,255,0.12); background: rgba(0,0,0,0.45); color: #f8fafc; font-size: 16px; line-height: 1.6; resize: vertical; outline: none; font-family: inherit; box-sizing: border-box;" placeholder="اكتب جميع ملاحظاتك ومهامك اليومية هنا...">${savedNotes}</textarea>
-                    <button class="btn ghost" onclick="appendNewNoteTemplate()" style="width:100%; margin-top:12px; padding: 12px; font-weight:bold; font-size:14px; background: rgba(59, 130, 246, 0.15); border: 1px dashed #3b82f6; color:#93c5fd; border-radius: 14px; cursor: pointer; transition: all 0.3s; display: flex; align-items: center; justify-content: center; gap: 8px;">
-                        <span>➕ إدراج ترقيم ووقت وتاريخ لملاحظة جديدة</span>
-                    </button>
-                </div>
-
-                <!-- Save Action -->
-                <button class="btn green" onclick="saveAppNotes()" style="width:100%; padding: 14px; font-weight:900; font-size:16px; border-radius: 14px; background: linear-gradient(135deg, #10b981, #059669); color: #fff; border: none; cursor: pointer; box-shadow: 0 4px 15px rgba(16, 185, 129, 0.35);">
-                    💾 حفظ الملاحظات
-                </button>
-            </div>
-        `;
+            overlay.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,.58);display:flex;align-items:flex-start;justify-content:center;padding:14px 10px;direction:rtl;box-sizing:border-box;overflow-y:auto;';
+            overlay.onclick = function (ev) { if (ev.target === overlay) overlay.remove(); };
+            const safeName = savedName.replace(/[<>&"]/g, '');
+            overlay.innerHTML =
+                '<div class="modal-box" style="width:min(760px,100%);max-height:calc(100dvh - 28px);overflow-y:auto;overflow-x:hidden;background:' + (dark ? '#111827' : '#ffffff') + ';color:' + (dark ? '#f8fafc' : '#0f172a') + ';border:2.5px solid ' + frame + ';border-radius:22px;padding:18px;box-sizing:border-box;overflow-wrap:anywhere;font-family:inherit;">' +
+                '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:14px;">' +
+                '<div style="flex:1;min-width:220px;"><div style="font-size:21px;font-weight:900;line-height:1.7;">📝 ' + safeName + '</div>' +
+                '<div style="font-size:13.5px;font-weight:700;line-height:1.85;color:' + (dark ? '#cbd5e1' : '#475569') + ';">النواقص قائمة مشتركة بين الكمبيوتر والموبايل ولوحة التحكم، واللي لي عند الناس زي ما هي يوم بيومه أو مستمر.</div></div>' +
+                '<button type="button" aria-label="إغلاق" style="flex:none;min-height:48px;border:1px solid ' + (dark ? '#475569' : '#cbd5e1') + ';background:' + (dark ? '#1e293b' : '#f8fafc') + ';color:' + (dark ? '#f8fafc' : '#0f172a') + ';border-radius:12px;padding:10px 16px;font-family:inherit;font-weight:900;cursor:pointer;" onclick="document.querySelector(\'.notes-modal-overlay\').remove()">✕ إغلاق</button></div>' +
+                '<div id="desktop-notes-container"></div></div>';
             document.body.appendChild(overlay);
-        }
+            if (window.BayanDesktopWarehouse && window.BayanDesktopWarehouse.getClient) {
+                window.BayanDesktopWarehouse.getClient();
+            }
+            if (window.BayanSharedNotes) {
+                window.BayanSharedNotes.openNotes('desktop');
+                window.BayanSharedNotes.renderInto('desktop', 'desktop-notes-container');
+            }
+        };
 
         window.toggleNotesSettingsPanel = function() {
             const panel = document.getElementById('notesSettingsPanel');

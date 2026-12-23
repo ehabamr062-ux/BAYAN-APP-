@@ -17,7 +17,8 @@
 ومعلّمة تحت بكلمة «إصلاح». المجموعات كلها تحت users/{serial}:
 accounting, devices, warehouse_items, warehouse_movements,
 warehouse_photos, warehouse_meta, warehouse_settings,
-warehouse_devices, warehouse_notifications.
+warehouse_devices, warehouse_notifications,
+shared_shortages, shared_shortage_reads.
 
 rules_version = '2';
 service cloud.firestore {
@@ -141,7 +142,7 @@ service cloud.firestore {
           && request.resource.data.title.size() <= 160
           && request.resource.data.body is string
           && request.resource.data.body.size() <= 1000
-          && request.resource.data.type in ['new_product', 'owner_message', 'alert']
+          && request.resource.data.type in ['new_product', 'owner_message', 'alert', 'shortage']
           && request.resource.data.audience == 'approved_devices'
           && request.resource.data.createdByDeviceId is string
           && request.resource.data.excludeDeviceId is string
@@ -149,14 +150,14 @@ service cloud.firestore {
         allow update: if serial.size() >= 3
           && (
             request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['pushStatus', 'pushSentAt', 'pushError'])
+              .hasOnly(['pushStatus', 'pushSentAt', 'pushError', 'pushDeliveredCount', 'pushResult'])
             || (
               request.resource.data.title is string
               && request.resource.data.title.size() > 0
               && request.resource.data.title.size() <= 160
               && request.resource.data.body is string
               && request.resource.data.body.size() <= 1000
-              && request.resource.data.type in ['new_product', 'owner_message', 'alert']
+              && request.resource.data.type in ['new_product', 'owner_message', 'alert', 'shortage']
               && request.resource.data.audience == 'approved_devices'
               && request.resource.data.createdByDeviceId is string
               && request.resource.data.excludeDeviceId is string
@@ -181,6 +182,29 @@ service cloud.firestore {
               || request.resource.data.appType in ['admin', 'mobile', 'desktop'])
           && (!('status' in request.resource.data)
               || request.resource.data.status in ['pending', 'approved', 'rejected']);
+        allow delete: if false;
+      }
+      // النواقص المشتركة: الكل يكتب ويعلّم بعلامة صح، والحذف ناعم
+      // من لوحة التحكم (deleted=true) وممنوع المسح الفعلي.
+      match /shared_shortages/{shortageId} {
+        allow get, list: if serial.size() >= 3;
+        allow create, update: if serial.size() >= 3
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 300
+          && request.resource.data.done is bool
+          && request.resource.data.deleted is bool;
+        allow delete: if false;
+      }
+
+      // مين قرأ النواقص: مستند لكل جهاز بآخر وقت قراءة.
+      match /shared_shortage_reads/{deviceId} {
+        allow get, list: if serial.size() >= 3;
+        allow create, update: if serial.size() >= 3
+          && request.resource.data.deviceId is string
+          && request.resource.data.deviceName is string
+          && request.resource.data.appType in ['admin', 'mobile', 'desktop']
+          && request.resource.data.lastReadAt is string;
         allow delete: if false;
       }
     }
