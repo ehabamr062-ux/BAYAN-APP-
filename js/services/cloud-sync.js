@@ -1141,6 +1141,14 @@ const firebaseConfig = {
                 localStorage.setItem('app_auth_serial', serial);
                 globalUserId = serial;
 
+                // Device approval gates the whole desktop program. Start it
+                // before team-login/app entry and before any explicit-login
+                // reload, so a pending/rejected device sees only the gate.
+                if (window.BayanDesktopWarehouse &&
+                    typeof window.BayanDesktopWarehouse.startSyncIfLoggedIn === 'function') {
+                    window.BayanDesktopWarehouse.startSyncIfLoggedIn(serial);
+                }
+
                 // حفظ في قائمة السيريالات المسجلة على هذا الجهاز
                 try {
                     let regList = JSON.parse(localStorage.getItem('acc_registered_serials') || '[]');

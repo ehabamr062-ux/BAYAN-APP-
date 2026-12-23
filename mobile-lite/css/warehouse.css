@@ -816,3 +816,142 @@ body:not(.light-mode) .wh-alert-banner { color: #fcd34d; }
 .whr-card strong, .whr-card-title, .whr-kpi-val, .whr-table td, .whr-table th { color: #0f172a !important; }
 .whr-mov-meta, .whr-kpi-label, .whr-kpi-sub, .whr-empty { color: #475569 !important; opacity: 1 !important; }
 .whr-btn, .whr-input { color: #0f172a !important; background: #ffffff !important; }
+
+/* Whole-program device approval gate (mobile + desktop) */
+body.bayan-device-gate-open { overflow: hidden !important; }
+.wh-app-device-gate {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    overflow-y: auto;
+    direction: rtl;
+    font-family: 'Tajawal', 'El Messiri', sans-serif;
+    background: #0b1120;
+    color: #f8fafc;
+}
+.wh-app-device-gate-card {
+    width: min(520px, 100%);
+    box-sizing: border-box;
+    text-align: center;
+    background: #111827;
+    color: #f8fafc;
+    border: 1px solid #334155;
+    border-radius: 24px;
+    padding: 28px 24px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .45);
+}
+.wh-app-device-gate-brand { font-size: 15px; font-weight: 900; color: #38bdf8; letter-spacing: .5px; }
+.wh-app-device-gate-icon { font-size: 52px; line-height: 1.25; margin-top: 8px; }
+.wh-app-device-gate-pill {
+    display: inline-flex;
+    margin-top: 8px;
+    padding: 5px 13px;
+    border-radius: 999px;
+    background: #fef3c7;
+    color: #92400e;
+    font-size: 13px;
+    font-weight: 900;
+}
+.wh-app-device-gate.status-rejected .wh-app-device-gate-pill { background: #fee2e2; color: #991b1b; }
+.wh-app-device-gate-title { margin: 14px 0 8px; font-size: clamp(22px, 5vw, 30px); line-height: 1.45; color: #ffffff; }
+.wh-app-device-gate-text { margin: 0; line-height: 1.95; font-size: 15.5px; font-weight: 700; color: #e2e8f0; }
+.wh-app-device-gate-details {
+    margin-top: 18px;
+    border: 1px solid #334155;
+    border-radius: 16px;
+    overflow: hidden;
+    text-align: right;
+    background: #0f172a;
+}
+.wh-app-device-gate-detail {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 11px 14px;
+    border-bottom: 1px solid #1e293b;
+    color: #cbd5e1;
+    font-weight: 700;
+}
+.wh-app-device-gate-detail:last-child { border-bottom: 0; }
+.wh-app-device-gate-detail strong { color: #ffffff; text-align: left; overflow-wrap: anywhere; }
+.wh-app-device-gate-offline {
+    margin-top: 14px;
+    padding: 11px 13px;
+    border-radius: 14px;
+    background: #451a03;
+    color: #fde68a;
+    line-height: 1.8;
+    font-weight: 800;
+}
+.wh-app-device-gate-form { margin-top: 18px; text-align: right; }
+.wh-app-device-gate-label { display: block; margin-bottom: 7px; font-weight: 900; color: #f8fafc !important; }
+.wh-app-device-gate-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 13px 14px;
+    border: 2px solid #64748b !important;
+    border-radius: 14px;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    caret-color: #0f172a;
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 800;
+    outline: none;
+}
+.wh-app-device-gate-input:focus { border-color: #38bdf8 !important; box-shadow: 0 0 0 3px rgba(56, 189, 248, .25); }
+.wh-app-device-gate-input::placeholder { color: #64748b !important; opacity: 1; }
+.wh-app-device-gate-button {
+    width: 100%;
+    margin-top: 10px;
+    padding: 13px 16px;
+    border: 0;
+    border-radius: 14px;
+    background: linear-gradient(135deg, #10b981, #059669);
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 900;
+    cursor: pointer;
+}
+.wh-app-device-gate-button:disabled { opacity: .55; cursor: wait; }
+
+/* Light app themes keep the same readable gate, with a light surface. */
+body.light-mode .wh-app-device-gate,
+html.light-mode .wh-app-device-gate,
+body.theme-light .wh-app-device-gate {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+body.light-mode .wh-app-device-gate-card,
+html.light-mode .wh-app-device-gate-card,
+body.theme-light .wh-app-device-gate-card {
+    background: #ffffff;
+    color: #0f172a;
+    border-color: #cbd5e1;
+}
+body.light-mode .wh-app-device-gate-title,
+html.light-mode .wh-app-device-gate-title,
+body.theme-light .wh-app-device-gate-title { color: #0f172a; }
+body.light-mode .wh-app-device-gate-text,
+html.light-mode .wh-app-device-gate-text,
+body.theme-light .wh-app-device-gate-text { color: #334155; }
+body.light-mode .wh-app-device-gate-details,
+html.light-mode .wh-app-device-gate-details,
+body.theme-light .wh-app-device-gate-details { background: #f8fafc; border-color: #cbd5e1; }
+body.light-mode .wh-app-device-gate-detail,
+html.light-mode .wh-app-device-gate-detail,
+body.theme-light .wh-app-device-gate-detail { color: #475569; border-bottom-color: #e2e8f0; }
+body.light-mode .wh-app-device-gate-detail strong,
+html.light-mode .wh-app-device-gate-detail strong,
+body.theme-light .wh-app-device-gate-detail strong { color: #0f172a; }
+body.light-mode .wh-app-device-gate-label,
+html.light-mode .wh-app-device-gate-label,
+body.theme-light .wh-app-device-gate-label { color: #0f172a !important; }
+body.light-mode .wh-app-device-gate-offline,
+html.light-mode .wh-app-device-gate-offline,
+body.theme-light .wh-app-device-gate-offline { background: #fef3c7; color: #92400e; }

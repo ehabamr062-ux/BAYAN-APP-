@@ -25,6 +25,23 @@
     };
 
     var syncClient = null;
+    var appDeviceGate = null;
+
+    function getAppDeviceGate() {
+        if (appDeviceGate) return appDeviceGate;
+        if (!global.BayanDeviceGate) return null;
+        appDeviceGate = global.BayanDeviceGate.create({
+            appType: 'desktop',
+            appName: 'برنامج بيان على الكمبيوتر',
+            saveName: function (name) { return saveDeviceName(name); }
+        });
+        return appDeviceGate;
+    }
+
+    function updateAppDeviceGate(st) {
+        var gate = getAppDeviceGate();
+        if (gate) gate.update(st);
+    }
 
     function core() { return global.BayanWarehouseCore; }
 
@@ -74,6 +91,7 @@
             role: 'withdraw_only',
             onStateChange: function (st) {
                 state.syncState = st;
+                updateAppDeviceGate(st);
                 if (state.isOpen) render();
                 updateHeaderButtonBadge();
             },
@@ -267,11 +285,15 @@
         return html + '</div>';
     }
 
-    async function saveDeviceName() {
-        var input = document.getElementById('dwh-device-name');
-        var res = await initClient().setDeviceName(input ? input.value : '');
+    async function saveDeviceName(nameOverride) {
+        var input = document.getElementById('bayan-device-gate-name') ||
+            document.getElementById('dwh-device-name');
+        var name = typeof nameOverride === 'string' ? nameOverride : (input ? input.value : '');
+        var res = await initClient().setDeviceName(name);
         notify(res.ok ? '✅ اتحفظ اسم الجهاز' : ('⚠️ ' + (res.message || 'اكتب اسم الجهاز')), res.ok ? 'success' : 'error');
-        render();
+        updateAppDeviceGate(initClient().getState());
+        if (state.isOpen) render();
+        return res;
     }
 
     function renderItemsTab(st) {
@@ -429,15 +451,21 @@
 
     function startSyncIfLoggedIn(serialOverride) {
         var serial = serialOverride || localStorage.getItem('app_auth_serial') || '';
-        if (serial) {
-            var c = initClient();
-            if (c) c.start(serial);
+        if (!serial) {
+            var gate = getAppDeviceGate();
+            if (gate) gate.hide();
+            return;
         }
+        var appGate = getAppDeviceGate();
+        if (appGate) appGate.showChecking(serial);
+        var c = initClient();
+        if (c) c.start(serial);
     }
 
-    window.addEventListener('load', function () {
-        setTimeout(function () { startSyncIfLoggedIn(); }, 600);
-    });
+    // Start immediately (this script loads after cloud-sync): approval is
+    // for the whole desktop program, not only when «مخزني» is opened.
+    startSyncIfLoggedIn();
+    window.addEventListener('load', function () { startSyncIfLoggedIn(); });
 
     global.BayanDesktopWarehouse = {
         open: open,
@@ -453,6 +481,7 @@
         openLightbox: openLightbox,
         saveDeviceName: saveDeviceName,
         startSyncIfLoggedIn: startSyncIfLoggedIn,
+        getAppDeviceGate: getAppDeviceGate,
         getClient: function () { return initClient(); }
     };
 })(typeof window !== 'undefined' ? window : globalThis);

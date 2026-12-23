@@ -3,7 +3,7 @@
 //  Hot-Update & High-Resilience Cloud Sync Pipeline 🚀
 // ============================================================
 
-window.MOBILE_APP_VERSION = '1.0.12';
+window.MOBILE_APP_VERSION = '1.0.14';
 window._mobileSWReg = null;
 
 const firebaseConfig = {
@@ -299,9 +299,9 @@ window.submitSerialLogin = async function() {
         if (serialBadge) serialBadge.textContent = serial;
 
         showToast('✅ تم تسجيل الدخول بنجاح بالسيريال!', 'success');
+        if (window.BayanWarehouseUI) window.BayanWarehouseUI.onSerialChanged(serial);
         startCloudSync();
         loadDateRecords();
-        if (window.BayanWarehouseUI) window.BayanWarehouseUI.onSerialChanged(serial);
     } catch(err) {
         console.error(err);
         showToast('⚠️ تعذر تسجيل الدخول، يرجى المحاولة ثانية', 'error');
@@ -2490,7 +2490,8 @@ async function handleDetectedCode(code) {
 
     _isProcessingScannedCode = false;
 
-    // 5. Trigger live cloud sync & date records
+    // 5. Device approval gates the whole program before any data opens.
+    if (window.BayanWarehouseUI) window.BayanWarehouseUI.onSerialChanged(cleaned);
     startCloudSync();
     loadDateRecords();
 }

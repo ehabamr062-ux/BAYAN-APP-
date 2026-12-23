@@ -25,6 +25,23 @@
     };
 
     var syncClient = null;
+    var appDeviceGate = null;
+
+    function getAppDeviceGate() {
+        if (appDeviceGate) return appDeviceGate;
+        if (!global.BayanDeviceGate) return null;
+        appDeviceGate = global.BayanDeviceGate.create({
+            appType: 'mobile',
+            appName: 'بيان موبايل لايت',
+            saveName: function (name) { return saveDeviceName(name); }
+        });
+        return appDeviceGate;
+    }
+
+    function updateAppDeviceGate(state) {
+        var gate = getAppDeviceGate();
+        if (gate) gate.update(state);
+    }
 
     function core() {
         return global.BayanWarehouseCore;
@@ -82,6 +99,7 @@
             role: 'withdraw_only',
             onStateChange: function (state) {
                 uiState.syncState = state;
+                updateAppDeviceGate(state);
                 if (uiState.activeMainTab === 'warehouse') {
                     renderWarehouseView();
                 }
@@ -244,11 +262,15 @@
         return html + '</div>';
     }
 
-    async function saveDeviceName() {
-        var input = document.getElementById('wh-device-name');
-        var res = await initClient().setDeviceName(input ? input.value : '');
+    async function saveDeviceName(nameOverride) {
+        var input = document.getElementById('bayan-device-gate-name') ||
+            document.getElementById('wh-device-name');
+        var name = typeof nameOverride === 'string' ? nameOverride : (input ? input.value : '');
+        var res = await initClient().setDeviceName(name);
         notify(res.ok ? '✅ اتحفظ اسم الجهاز' : ('⚠️ ' + (res.message || 'اكتب اسم الجهاز')), res.ok ? 'success' : 'error');
-        renderWarehouseView();
+        updateAppDeviceGate(initClient().getState());
+        if (uiState.activeMainTab === 'warehouse') renderWarehouseView();
+        return res;
     }
 
     function renderItemsTab(st) {
@@ -569,14 +591,28 @@
     function setStockFilter(f) { uiState.stockFilter = f; uiState.activeSubTab = 'items'; renderWarehouseView(); }
     function toggleSort() { uiState.sortBy = uiState.sortBy === 'alpha' ? 'low_stock' : 'alpha'; renderWarehouseView(); }
 
-    function onSerialChanged(serial) { initClient().start(serial); }
-    function onLogout() { if (syncClient) syncClient.clearForLogout(); switchMainTab('home'); }
+    function onSerialChanged(serial) {
+        var gate = getAppDeviceGate();
+        if (gate && serial) gate.showChecking(serial);
+        initClient().start(serial);
+    }
+    function onLogout() {
+        if (syncClient) syncClient.clearForLogout();
+        var gate = getAppDeviceGate();
+        if (gate) gate.hide();
+        switchMainTab('home');
+    }
     function onCashierModeChanged() { if (uiState.activeMainTab === 'warehouse') renderWarehouseView(); }
 
-    document.addEventListener('DOMContentLoaded', function () {
+    function startAppDeviceGateIfLoggedIn() {
         var serial = localStorage.getItem('app_auth_serial');
-        if (serial) initClient().start(serial);
-    });
+        if (serial) onSerialChanged(serial);
+    }
+
+    document.addEventListener('DOMContentLoaded', startAppDeviceGateIfLoggedIn);
+    // This script is loaded at the end of <body>: start now so a pending
+    // device is gated over the whole program, not only over «مخزني».
+    startAppDeviceGateIfLoggedIn();
 
     global.BayanWarehouseUI = {
         switchMainTab: switchMainTab,
@@ -596,6 +632,7 @@
         onLogout: onLogout,
         onCashierModeChanged: onCashierModeChanged,
         getClient: function () { return initClient(); },
+        getAppDeviceGate: getAppDeviceGate,
         saveDeviceName: saveDeviceName
     };
 })(typeof window !== 'undefined' ? window : globalThis);
