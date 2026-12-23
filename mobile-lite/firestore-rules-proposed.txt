@@ -2,7 +2,8 @@
 ==============================================
 تحذير: لا تنشر هذه القواعد مباشرة دون تجربتها أولاً في Firebase Console
 (Rules Playground) على سيريال تجريبي، لأن أي خطأ فيها قد يوقف مزامنة
-الكمبيوتر والموبايل معاً.
+الكمبيوتر والموبايل معاً. خطوات التجربة والتراجع والمخاطر في الملف
+المرافق: mobile-lite/firestore-rules-risks.md
 
 الوضع الحالي: التطبيق يدخل بالسيريال فقط دون Firebase Auth، لذلك لا تستطيع
 القواعد التمييز بين صاحب المحل وأي شخص يعرف السيريال. هذه القواعد تقلل
@@ -10,43 +11,74 @@
 وتتحقق من شكل البيانات وحجمها. الحماية الكاملة تحتاج Firebase Auth
 وربط كل مستخدم بمحله، وهي خطوة أكبر تمس نسخة الكمبيوتر والموبايل معاً.
 
+مراجعة أخيرة (2026-12-23): كل مجموعة وكل كتابة في الكود الحالي اتراجعت
+حقل حقل (warehouse-sync.js وwarehouse-core.js وcloud-sync.js وmobile-app.js
+وwarehouse-admin.js وpos.js)، والتعارضات اللي كانت هتكسر شغل فعلي اتصلحت
+ومعلّمة تحت بكلمة «إصلاح». المجموعات كلها تحت users/{serial}:
+accounting, devices, warehouse_items, warehouse_movements,
+warehouse_photos, warehouse_meta, warehouse_settings,
+warehouse_devices, warehouse_notifications.
+
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // منع سرد قائمة المحلات كلها
+    // منع سرد قائمة المحلات كلها.
+    // الكود: get للمستند، وcreate/update بـmerge عند التسجيل/الدخول
+    // {registered, ownerName, ownerPhone, createdAt, role}. لا list ولا delete.
     match /users/{serial} {
       allow list: if false;
       allow get: if serial.size() >= 3;
       allow create, update: if serial.size() >= 3;
       allow delete: if false;
 
+      // محاسبة اليومية: data_{date} بـ{date, records, deletedRecordIds,
+      // lastUpdated, lastDevice} ونسخة الكمبيوتر تضيف settings.
+      // إصلاح: list كان ممنوعاً والكود بيستخدم limit(1).get() للتحقق من
+      // وجود السيريال (موبايل + لوحة تحكم) وهي عملية list في القواعد.
       match /accounting/{docId} {
-        allow list: if false;
-        allow get: if serial.size() >= 3;
+        allow get, list: if serial.size() >= 3;
         allow create, update: if serial.size() >= 3
           && request.resource.data.records is list
           && request.resource.data.records.size() <= 5000;
         allow delete: if false;
       }
 
+      // أجهزة البرنامج الأصلية (قبل مخزني): حالاتها authorized/pending/
+      // blocked/deleted وحقولها بتتغير بـupdate جزئي (status, currentUser,
+      // name, expiryDate, updatedAt...).
+      // إصلاح: list كان ممنوعاً والكود بيسمع المجموعة كلها (قائمة الأجهزة
+      // المتصلة + رادار الأجهزة المنتظرة where status==pending + limit(1)).
+      // إصلاح: delete كان ممنوعاً وفي زرار «حذف نهائي» بيمسح المستند فعلاً.
+      // لا تحقق من الحقول هنا لأن أشكالها القديمة متنوعة.
       match /devices/{deviceId} {
-        allow list: if false;
-        allow get, create, update: if serial.size() >= 3;
-        allow delete: if false;
+        allow get, list, create, update, delete: if serial.size() >= 3;
       }
 
-      // مخزني: أصناف المخزن (حذف ناعم عبر deleted=true، ممنوع المسح الفعلي)
+      // مخزني: أصناف المخزن (حذف ناعم عبر deleted=true، ممنوع المسح الفعلي).
+      // الكتابات: إنشاء كامل من sanitizeItemInput، وmerge جزئي (تعديل/
+      // أسعار جماعية/حركة مخزن) والمستند الناتج دايماً فيه name وquantity.
+      // إصلاح: حذف صنف مش موجود على السيرفر بيكتب tombstone من غير
+      // name/quantity ({id, deleted, deletedAt, deletedBy, updatedAt...})
+      // وكان هيترفض ويعلّق طابور المزامنة؛ مسموح لما deleted==true.
       match /warehouse_items/{itemId} {
         allow get, list: if serial.size() >= 3;
         allow create, update: if serial.size() >= 3
-          && request.resource.data.name is string
-          && request.resource.data.quantity is number
-          && request.resource.data.quantity >= 0;
+          && (
+            (request.resource.data.name is string
+              && request.resource.data.quantity is number
+              && request.resource.data.quantity >= 0)
+            || request.resource.data.deleted == true
+          );
         allow delete: if false;
       }
 
-      // مخزني: سجل حركات الدخول والخروج والتسوية (إضافة فقط، ممنوع التعديل أو المسح)
+      // مخزني: سجل حركات الدخول والخروج والتسوية (إضافة فقط).
+      // كل الحركات المكتوبة فعلياً quantity فيها أكبر من صفر (الوارد/
+      // السحب/التسوية بعد حساب الفرق، والرصيد الافتتاحي).
+      // إصلاح: إعادة محاولة الإضافة السريعة (batch) بتكتب نفس الحركة
+      // بنفس القيم على مستند موجود، ودي update في القواعد؛ مسموحة بس
+      // لو الناتج مطابق للأصلي حرفياً (idempotent) وغير كده ممنوعة.
       match /warehouse_movements/{moveId} {
         allow get, list: if serial.size() >= 3;
         allow create: if serial.size() >= 3
@@ -54,36 +86,53 @@ service cloud.firestore {
           && request.resource.data.type in ['in', 'out', 'adjust']
           && request.resource.data.quantity is number
           && request.resource.data.quantity >= 0;
-        allow update, delete: if false;
+        allow update: if serial.size() >= 3
+          && request.resource.data == resource.data;
+        allow delete: if false;
       }
 
-      // مخزني: معرض الصور المشترك (صور عادية ملهاش علاقة بالأصناف)
+      // مخزني: معرض الصور المشترك (صور عادية ملهاش علاقة بالأصناف).
+      // إصلاح: سقف الصورة كان 200000 حرف وصور المعرض بتتضغط على
+      // 900px فممكن تعديه وتترفض؛ اترفع لـ900000 (حد المستند نفسه
+      // 1MiB). وإصلاح: حذف صورة مش موجودة على السيرفر بيكتب
+      // tombstone بـdeleted=true من غير photoData وكان هيترفض.
       match /warehouse_photos/{photoId} {
         allow get, list: if serial.size() >= 3;
         allow create: if serial.size() >= 3
-          && request.resource.data.photoData is string
-          && request.resource.data.photoData.size() <= 200000;
+          && (
+            (request.resource.data.photoData is string
+              && request.resource.data.photoData.size() <= 900000)
+            || request.resource.data.deleted == true
+          );
         allow update: if serial.size() >= 3
           && request.resource.data.deleted == true;
         allow delete: if false;
       }
 
-      // مخزني: إعدادات لوحة التحكم المستقلة (يحفظ SHA-256 hash لرمز PIN فقط)
+      // مخزني: إعدادات لوحة التحكم المستقلة (يحفظ SHA-256 hash لرمز PIN
+      // فقط: {pinHash, updatedAt} بـmerge، وقراءة مستند admin_auth فقط).
       match /warehouse_meta/{docId} {
         allow list, delete: if false;
         allow get, create, update: if serial.size() >= 3;
       }
 
-      // مخزني: إعدادات الخصوصية (إظهار/إخفاء قيمة المخزن بالتكلفة)
+      // مخزني: إعدادات الخصوصية {showCostValue, updatedAt, updatedBy}
+      // بـmerge على مستند config، وقراءة المستند نفسه فقط.
       match /warehouse_settings/{docId} {
         allow list, delete: if false;
         allow get, create, update: if serial.size() >= 3
           && request.resource.data.showCostValue is bool;
       }
 
-      // مخزني: الإشعارات (منتج جديد / رسالة صاحب المحل / تنبيه)
-      // pushStatus جاهز لسيرفر push خارجي لاحقاً؛ حالياً التوصيل جوه
-      // البرنامج وإشعار متصفح وهو مفتوح أو في الخلفية فقط.
+      // مخزني: الإشعارات (منتج جديد / رسالة صاحب المحل / تنبيه).
+      // الشكل من sanitizeWarehouseNotification: العنوان مقصوص 160
+      // والنص 1000 في الكود نفسه، وpushStatus جاهز لسيرفر push خارجي.
+      // إصلاح: إعادة محاولة الإضافة السريعة (batch) بتكتب نفس إشعار
+      // المنتج الجديد على مستند موجود، ودي update؛ مسموحة لو الشكل
+      // الكامل سليم زي الإنشاء، أو لو التعديل على حقول حالة push بس
+      // (ده اللي السيرفر هيعمله: pushStatus/pushSentAt/pushError).
+      // ملحوظة: بلا Auth القواعد ما تقدرش تثبت إن اللي بيعدل حالة
+      // push هو السيرفر فعلاً؛ تُراجع قبل أي نشر.
       match /warehouse_notifications/{notificationId} {
         allow get, list: if serial.size() >= 3;
         allow create: if serial.size() >= 3
@@ -97,20 +146,41 @@ service cloud.firestore {
           && request.resource.data.createdByDeviceId is string
           && request.resource.data.excludeDeviceId is string
           && request.resource.data.pushStatus in ['pending_server', 'sent', 'failed', 'not_required'];
-        // تحديث حالة push لاحقاً من السيرفر فقط عملياً؛ القواعد الحالية بلا
-        // Auth لا تستطيع إثبات هوية السيرفر، لذلك تُراجع قبل أي نشر.
         allow update: if serial.size() >= 3
-          && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['pushStatus', 'pushSentAt', 'pushError']);
+          && (
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['pushStatus', 'pushSentAt', 'pushError'])
+            || (
+              request.resource.data.title is string
+              && request.resource.data.title.size() > 0
+              && request.resource.data.title.size() <= 160
+              && request.resource.data.body is string
+              && request.resource.data.body.size() <= 1000
+              && request.resource.data.type in ['new_product', 'owner_message', 'alert']
+              && request.resource.data.audience == 'approved_devices'
+              && request.resource.data.createdByDeviceId is string
+              && request.resource.data.excludeDeviceId is string
+              && request.resource.data.pushStatus in ['pending_server', 'sent', 'failed', 'not_required']
+            )
+          );
         allow delete: if false;
       }
 
-      // مخزني: الأجهزة المتصلة والموافقة والصلاحيات
+      // مخزني: الأجهزة المتصلة والموافقة والصلاحيات.
+      // التسجيل الكامل من sanitizeWarehouseDevice فيه appType وstatus
+      // سليمين دايماً، لكن في كتابات merge جزئية: نبضة كل 45 ثانية
+      // {lastSeenAt, appType}، واسم الجهاز {name}، والحالة
+      // {status, approvedAt, approvedBy}، والصلاحيات {permissions}.
+      // إصلاح: لو المستند مش موجود لحظة كتابة جزئية (تسجيل لسه ما
+      // وصلش/اتمسح) الناتج ممكن يبقى من غير appType أو status وكان
+      // هيترفض؛ التحقق بقى على الحقل لو موجود بس.
       match /warehouse_devices/{deviceId} {
         allow get, list: if serial.size() >= 3;
         allow create, update: if serial.size() >= 3
-          && request.resource.data.appType in ['admin', 'mobile', 'desktop']
-          && request.resource.data.status in ['pending', 'approved', 'rejected'];
+          && (!('appType' in request.resource.data)
+              || request.resource.data.appType in ['admin', 'mobile', 'desktop'])
+          && (!('status' in request.resource.data)
+              || request.resource.data.status in ['pending', 'approved', 'rejected']);
         allow delete: if false;
       }
     }

@@ -313,4 +313,20 @@ check('device status, online window and withdraw permission', () => {
     assert.strictEqual(wh.canDeviceWithdraw(admin), true);
 });
 
+check('storage usage estimate groups, totals and percent', () => {
+    const usage = wh.estimateStorageUsage([
+        { key: 'items', label: 'الأصناف', docs: [{ id: 'a', name: 'سكر' }, { id: 'b', name: 'أرز' }] },
+        { key: 'devices', label: 'الأجهزة', docs: [{ id: 'd1' }] },
+        { key: 'settings', label: 'الإعدادات', docs: [] }
+    ]);
+    assert.strictEqual(usage.totalDocs, 3);
+    assert.strictEqual(usage.groups[0].count, 2);
+    assert.ok(usage.groups[0].bytes > usage.groups[1].bytes);
+    assert.strictEqual(usage.totalBytes, usage.groups.reduce((s, g) => s + g.bytes, 0));
+    assert.ok(usage.percent > 0 && usage.percent < 0.01);
+    assert.strictEqual(wh.formatBytes(512), '512 بايت');
+    assert.ok(wh.formatBytes(2048).includes('كيلوبايت'));
+    assert.ok(wh.formatBytes(2 * 1024 * 1024).includes('ميجا'));
+});
+
 console.log(`\n${passed} warehouse tests passed`);

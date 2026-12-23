@@ -6,7 +6,7 @@
 (function (global) {
     'use strict';
 
-    var ADMIN_VERSION = '1.0.7';
+    var ADMIN_VERSION = '1.0.11';
     var UNITS = ['قطعة', 'كرتونة', 'كيس', 'علبة', 'زجاجة', 'كيلو', 'لتر', 'دستة', 'باكو', 'شوال'];
     var LS_SERIAL_KEY = 'bayan_wh_admin_serial_v1';
     var LS_PIN_HASH_PREFIX = 'bayan_wh_admin_pin_hash_';
@@ -418,6 +418,7 @@
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'quick' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'quick\')"><i class="fa-solid fa-bolt"></i><span>إضافة سريعة</span></button>' +
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'devices' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'devices\')"><i class="fa-solid fa-mobile-screen"></i><span>الأجهزة المتصلة' + ((st.devices || []).filter(function (d) { return d.status === 'pending'; }).length ? ' (' + (st.devices || []).filter(function (d) { return d.status === 'pending'; }).length + ' مستني موافقة)' : '') + '</span></button>' +
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'notifications' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'notifications\')"><i class="fa-solid fa-bell"></i><span>إرسال إشعار' + (st.unreadNotificationCount ? ' (' + st.unreadNotificationCount + ' جديد)' : '') + '</span></button>' +
+            '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'storage' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'storage\')"><i class="fa-solid fa-database"></i><span>مساحة السيرفر</span></button>' +
             '</div>';
 
         if (state.activeTab === 'items') {
@@ -430,6 +431,8 @@
             html += renderDevicesTab(st);
         } else if (state.activeTab === 'notifications') {
             html += renderNotificationsTab(st);
+        } else if (state.activeTab === 'storage') {
+            html += renderStorageTab(st);
         } else if (state.activeTab === 'photos') {
             initAdminSyncClient().ensurePhotos();
             html += global.BayanWarehousePhotos
@@ -527,6 +530,32 @@
     function flash(key) {
         state.flashKey = key;
         setTimeout(function () { if (state.flashKey === key) { state.flashKey = ''; } }, 3400);
+    }
+
+    function renderStorageTab(st) {
+        var usage = core().estimateStorageUsage([
+            { key: 'items', label: '📦 الأصناف', docs: st.allItems || st.items || [] },
+            { key: 'movements', label: '🔄 الحركات', docs: st.movements || [] },
+            { key: 'devices', label: '📱 الأجهزة', docs: st.devices || [] },
+            { key: 'notifications', label: '🔔 الإشعارات', docs: st.notifications || [] },
+            { key: 'settings', label: '⚙️ الإعدادات', docs: st.settings ? [st.settings] : [] }
+        ]);
+        var pct = usage.percent;
+        var pctText = pct < 0.01 && usage.totalBytes > 0 ? 'أقل من ٠٫٠١٪' : pct.toFixed(2) + '٪';
+        var barWidth = Math.max(pct, usage.totalBytes > 0 ? 0.5 : 0);
+        var html = '<div class="wa-card"><div class="wa-card-title"><span>🗄️ مساحة السيرفر</span>' +
+            '<button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.setTab(\'storage\')">🔄 تحديث</button></div>' +
+            '<div style="font-size:26px;font-weight:800;margin:6px 0;">' + esc(core().formatBytes(usage.totalBytes)) + '</div>' +
+            '<div style="opacity:.85;margin-bottom:8px;">مستخدمة من ١ جيجا مجانية (' + pctText + ') — ' + fmtNum(usage.totalDocs) + ' مستند</div>' +
+            '<div style="height:14px;border-radius:8px;background:rgba(127,127,127,.25);overflow:hidden;margin-bottom:14px;">' +
+            '<div style="height:100%;width:' + barWidth + '%;background:#16a34a;border-radius:8px;"></div></div>';
+        usage.groups.forEach(function (g) {
+            html += '<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 2px;border-top:1px solid rgba(127,127,127,.25);">' +
+                '<span>' + esc(g.label) + ' (' + fmtNum(g.count) + ' مستند)</span>' +
+                '<strong>' + esc(core().formatBytes(g.bytes)) + '</strong></div>';
+        });
+        html += '<div style="margin-top:12px;opacity:.85;line-height:1.7;">ده رقم تقريبي محسوب من حجم البيانات المحملة في اللوحة، والرقم الرسمي الدقيق بيظهر في لوحة Firebase نفسها.</div></div>';
+        return html;
     }
 
     function renderDevicesTab(st) {

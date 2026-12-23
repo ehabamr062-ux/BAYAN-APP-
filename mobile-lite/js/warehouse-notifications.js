@@ -1,7 +1,10 @@
 // Bayan Warehouse notifications UI — shared by admin, mobile lite & desktop.
 // Delivery today: in-app bell/list + browser Notification while the app is
-// open/backgrounded. Closed-app push and scheduled daily notifications need
-// an external push server that is not deployed yet; the UI says so plainly.
+// open/backgrounded. Closed-app Web Push is wired through
+// push-config.js + push-subscription.js and stays dormant (no-op)
+// until a push server URL + VAPID key are filled in there; the UI
+// text below follows that config so it never promises closed-app
+// delivery before the server exists.
 (function (global) {
     'use strict';
 
@@ -94,8 +97,13 @@
             client: client,
             iconUrl: opts.iconUrl || 'icons/icon-192x192.png',
             toast: typeof opts.toast === 'function' ? opts.toast : function () {},
-            state: opts.state || { notifications: [], unreadNotificationCount: 0, deviceStatus: 'approved' }
+            state: opts.state || { notifications: [], unreadNotificationCount: 0, deviceStatus: 'approved' },
+            pushInFlight: false,
+            pushLastKey: '',
+            pushLastAt: 0,
+            pushResult: null
         };
+        maybeSyncPush(appKey);
         return instances[appKey];
     }
 
@@ -103,7 +111,92 @@
         var inst = instances[appKey];
         if (!inst) return;
         inst.state = state || inst.state;
+        maybeSyncPush(appKey);
         renderPanel(appKey);
+    }
+
+    // ---- Closed-app Web Push (dormant until push-config.js is filled) ----
+    function pushApi() {
+        return (global.BayanPushSubscription &&
+            typeof global.BayanPushSubscription.syncDevice === 'function')
+            ? global.BayanPushSubscription : null;
+    }
+
+    function pushConfigured() {
+        var api = pushApi();
+        return Boolean(api && api.isConfigured());
+    }
+
+    function pushContext(appKey) {
+        var inst = instances[appKey];
+        var st = (inst && inst.state) || {};
+        return {
+            appKey: appKey,
+            appType: appKey,
+            serial: st.serial || '',
+            deviceId: (st.currentDevice && st.currentDevice.id) || '',
+            approved: st.deviceStatus === 'approved'
+        };
+    }
+
+    // Register/unregister this device with the push server as its
+    // approval/permission state changes. No-op when the push config
+    // is empty or the module is absent; never prompts for permission
+    // (only the explicit button does); throttled so frequent state
+    // emits do not hammer the server.
+    function maybeSyncPush(appKey, force) {
+        var api = pushApi();
+        var inst = instances[appKey];
+        if (!api || !inst || !api.isConfigured()) return null;
+        var ctx = pushContext(appKey);
+        if (!ctx.serial || !ctx.deviceId) return null;
+        var key = [ctx.serial, ctx.deviceId, ctx.approved ? 'approved' : 'not-approved',
+            permissionState(), api.isOptedOut(appKey) ? 'opted-out' : 'opted-in'].join('|');
+        var now = Date.now();
+        if (inst.pushInFlight) return null;
+        if (!force && key === inst.pushLastKey && now - inst.pushLastAt < 60000) return null;
+        inst.pushInFlight = true;
+        inst.pushLastKey = key;
+        inst.pushLastAt = now;
+        return api.syncDevice(ctx).then(function (result) {
+            inst.pushResult = result;
+            renderPanel(appKey);
+            return result;
+        }).catch(function () { return null; }).then(function (result) {
+            inst.pushInFlight = false;
+            return result;
+        });
+    }
+
+    async function enablePush(appKey) {
+        var inst = instances[appKey];
+        var api = pushApi();
+        if (!inst || !api || !api.isConfigured()) return null;
+        if (permissionState() !== 'granted') {
+            var perm = await requestPermission(appKey);
+            if (perm !== 'granted') return null;
+        }
+        inst.pushLastKey = '';
+        var result = await api.enableDevice(pushContext(appKey));
+        inst.pushResult = result;
+        inst.toast(result && result.ok
+            ? '✅ اتفعّلت إشعارات التطبيق وهو مقفول على الجهاز ده'
+            : 'تعذر تفعيل إشعارات التطبيق المقفول — الجرس جوه البرنامج شغال',
+            result && result.ok ? 'success' : 'error');
+        renderPanel(appKey);
+        return result;
+    }
+
+    async function disablePush(appKey) {
+        var inst = instances[appKey];
+        var api = pushApi();
+        if (!inst || !api || !api.isConfigured()) return null;
+        var result = await api.disableDevice(pushContext(appKey));
+        inst.pushResult = result;
+        inst.pushLastKey = '';
+        inst.toast('🔕 اتوقفت إشعارات التطبيق وهو مقفول على الجهاز ده، والجرس جوه البرنامج شغال', 'info');
+        renderPanel(appKey);
+        return result;
     }
 
     function renderBell(appKey, state) {
@@ -138,8 +231,21 @@
     function permissionHtml(appKey) {
         var perm = permissionState();
         if (perm === 'granted') {
-            return '<div class="wh-notif-perm"><span>✅ إشعارات المتصفح مفعّلة على الجهاز ده</span>' +
-                '<span class="wh-notif-state unread">✓ مفعّلة</span></div>';
+            var html = '<div class="wh-notif-perm"><span>✅ إشعارات المتصفح مفعّلة على الجهاز ده</span>' +
+                '<span class="wh-notif-state unread">✓ مفعّلة</span>';
+            if (pushConfigured()) {
+                var api = pushApi();
+                if (api.isOptedOut(appKey)) {
+                    html += '<span>🔕 إشعارات التطبيق وهو مقفول متوقفة على الجهاز ده</span>' +
+                        '<button type="button" class="wh-notif-btn" onclick="window.BayanWarehouseNotificationsUI.enablePush(\'' +
+                        esc(appKey) + '\')">🔔 تفعيل إشعارات التطبيق المقفول</button>';
+                } else {
+                    html += '<span>📲 إشعارات التطبيق وهو مقفول مفعّلة على الجهاز ده</span>' +
+                        '<button type="button" class="wh-notif-btn secondary" onclick="window.BayanWarehouseNotificationsUI.disablePush(\'' +
+                        esc(appKey) + '\')">🔕 إيقاف إشعارات التطبيق المقفول</button>';
+                }
+            }
+            return html + '</div>';
         }
         if (perm === 'denied') {
             return '<div class="wh-notif-perm denied"><span>⛔ إشعارات المتصفح مقفولة من إعدادات المتصفح، لكن الجرس جوه البرنامج شغال</span>' +
@@ -148,7 +254,9 @@
         if (perm === 'unsupported') {
             return '<div class="wh-notif-perm denied"><span>المتصفح ده مش بيدعم إشعارات المتصفح، لكن الجرس جوه البرنامج شغال</span></div>';
         }
-        return '<div class="wh-notif-perm"><span>فعّل إشعارات المتصفح عشان توصلك وانت فاتح البرنامج أو سايبه في الخلفية</span>' +
+        return '<div class="wh-notif-perm"><span>' + (pushConfigured()
+            ? 'فعّل إشعارات المتصفح عشان توصلك حتى والتطبيق مقفول خالص'
+            : 'فعّل إشعارات المتصفح عشان توصلك وانت فاتح البرنامج أو سايبه في الخلفية') + '</span>' +
             '<button type="button" class="wh-notif-btn" onclick="window.BayanWarehouseNotificationsUI.requestPermission(\'' +
             esc(appKey) + '\')">🔔 تفعيل إشعارات المتصفح</button></div>';
     }
@@ -167,8 +275,11 @@
             (unread ? ' (' + unread + ' جديد)' : '') + '</div>' +
             '<button type="button" class="wh-notif-close" onclick="window.BayanWarehouseNotificationsUI.close(\'' +
             esc(appKey) + '\')">✕ إغلاق</button></div>' +
-            '<div class="wh-notif-limit">الإشعارات دي بتوصل لحظياً والبرنامج مفتوح أو في الخلفية، وبتفضل محفوظة هنا في الجرس. ' +
-            'الإشعار والتطبيق مقفول خالص والإشعار اليومي المجدول لسه محتاجين سيرفر إشعارات خارجي ما اتنشرش.</div>' +
+            '<div class="wh-notif-limit">' + (pushConfigured()
+                ? 'الإشعارات دي بتوصل لحظياً والبرنامج مفتوح أو في الخلفية أو مقفول خالص (لو إشعارات المتصفح مفعّلة على الجهاز)، وبتفضل محفوظة هنا في الجرس.'
+                : 'الإشعارات دي بتوصل لحظياً والبرنامج مفتوح أو في الخلفية، وبتفضل محفوظة هنا في الجرس. ' +
+                  'الإشعار والتطبيق مقفول خالص والإشعار اليومي المجدول لسه محتاجين سيرفر إشعارات خارجي ما اتنشرش.') +
+            '</div>' +
             permissionHtml(appKey) +
             '<div class="wh-notif-test"><span>جرّب إشعار النظام على الجهاز ده دلوقتي</span>' +
             '<button type="button" class="wh-notif-btn" onclick="window.BayanWarehouseNotificationsUI.testNotification(\'' +
@@ -224,6 +335,13 @@
         }
         try {
             var perm = await global.Notification.requestPermission();
+            if (perm === 'granted') {
+                var api = pushApi();
+                if (api && api.isConfigured() && inst) {
+                    inst.pushLastKey = '';
+                    inst.pushResult = await api.enableDevice(pushContext(appKey));
+                }
+            }
             renderPanel(appKey);
             if (inst) {
                 inst.toast(perm === 'granted'
@@ -359,6 +477,12 @@
             if (d && d.type === 'OPEN_WAREHOUSE_NOTIFICATIONS' && instances[d.appKey]) {
                 open(d.appKey);
             }
+            if (d && d.type === 'PUSH_SUBSCRIPTION_CHANGED') {
+                Object.keys(instances).forEach(function (key) {
+                    instances[key].pushLastKey = '';
+                    maybeSyncPush(key, true);
+                });
+            }
         });
     }
 
@@ -375,6 +499,9 @@
         handleIncoming: handleIncoming,
         showBrowserNotification: showBrowserNotification,
         testNotification: testNotification,
-        permissionState: permissionState
+        permissionState: permissionState,
+        enablePush: enablePush,
+        disablePush: disablePush,
+        pushConfigured: pushConfigured
     };
 })(typeof window !== 'undefined' ? window : globalThis);

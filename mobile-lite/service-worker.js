@@ -1,9 +1,9 @@
 // ============================================================
-//  Bayan Mobile Lite - Ultra-Fast Service Worker (v1.0.17)
+//  Bayan Mobile Lite - Ultra-Fast Service Worker (v1.0.19)
 //  Auto-Update & Resilient Cloud Sync Engine + «مخزني» 🚀
 // ============================================================
 
-const CACHE_NAME = 'bayan-mobile-lite-v116';
+const CACHE_NAME = 'bayan-mobile-lite-v118';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
@@ -14,6 +14,8 @@ const ASSETS_TO_CACHE = [
     './js/mobile-app.js',
     './js/warehouse-core.js',
     './js/warehouse-sync.js',
+    './js/push-config.js',
+    './js/push-subscription.js',
     './js/warehouse-notifications.js',
     './js/warehouse-photos.js',
     './js/warehouse-reports.js',
@@ -81,8 +83,11 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // 2. Always fetch version.txt directly from network (Never cache)
-    if (url.pathname.endsWith('version.txt') || url.search.includes('update=') || url.search.includes('t=')) {
+    // 2. Always fetch version.txt directly from network (Never cache).
+    // push-config.js too: filling in the push server must reach
+    // devices immediately, not after a cache rotation.
+    if (url.pathname.endsWith('version.txt') || url.pathname.endsWith('push-config.js') ||
+        url.search.includes('update=') || url.search.includes('t=')) {
         event.respondWith(
             fetch(request, { cache: 'no-store' }).catch(() => caches.match(request))
         );
@@ -150,5 +155,47 @@ self.addEventListener('notificationclick', (event) => {
             }
         }
         if (clients.openWindow) await clients.openWindow(targetUrl);
+    })());
+});
+
+// ------------------------------------------------------------
+// Web Push (closed-app notifications). Dormant until
+// js/push-config.js is filled and a push server sends payloads:
+// JSON { title, body, url?, appKey?, notificationId?, tag? }
+// or plain text. Minimal options only (body/icon/tag/data) —
+// the same set Android Chrome accepts for showNotification.
+// ------------------------------------------------------------
+self.addEventListener('push', (event) => {
+    let payload = {};
+    try {
+        payload = event.data ? event.data.json() : {};
+    } catch (e) {
+        payload = { body: event.data ? event.data.text() : '' };
+    }
+    const title = payload.title || 'إشعار من بيان 🔔';
+    const options = {
+        body: payload.body || '',
+        icon: new URL('./icons/icon-192x192.png', self.registration.scope).href,
+        tag: payload.tag || ('bayan-warehouse-' + (payload.notificationId || 'push')),
+        data: {
+            appKey: payload.appKey || 'mobile',
+            notificationId: payload.notificationId || '',
+            url: payload.url || './'
+        }
+    };
+    event.waitUntil(self.registration.showNotification(title, options));
+});
+
+// Subscription rotated by the browser: re-subscribe with the same
+// options and tell open pages to re-register with the push server.
+self.addEventListener('pushsubscriptionchange', (event) => {
+    event.waitUntil((async () => {
+        try {
+            if (event.oldSubscription && event.oldSubscription.options) {
+                await self.registration.pushManager.subscribe(event.oldSubscription.options);
+            }
+        } catch (e) { /* next app open re-subscribes via push-subscription.js */ }
+        const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+        all.forEach((client) => client.postMessage({ type: 'PUSH_SUBSCRIPTION_CHANGED' }));
     })());
 });

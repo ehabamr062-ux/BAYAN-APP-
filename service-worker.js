@@ -1,11 +1,11 @@
 // ============================================================
 //  Service Worker - تطبيق بيان المحاسبي (Bayan POS Pro)
-//  النسخة الموحدة الرسمية: v6.0.14 (مخزني عرض وسحب + لوحة تحكم مستقلة 🚀)
+//  النسخة الموحدة الرسمية: v6.0.16 (مخزني عرض وسحب + لوحة تحكم مستقلة 🚀)
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-pro-v614';
-const STATIC_CACHE = 'bayan-pos-pro-static-v614';
-const DYNAMIC_CACHE = 'bayan-pos-pro-dynamic-v614';
+const CACHE_NAME = 'bayan-pos-pro-v616';
+const STATIC_CACHE = 'bayan-pos-pro-static-v616';
+const DYNAMIC_CACHE = 'bayan-pos-pro-dynamic-v616';
 
 // الملفات الأساسية التي يجب تخزينها مسبقاً
 const STATIC_FILES = [
@@ -44,6 +44,8 @@ const STATIC_FILES = [
     './mobile-lite/js/sync-core.js',
     './mobile-lite/js/warehouse-core.js',
     './mobile-lite/js/warehouse-sync.js',
+    './mobile-lite/js/push-config.js',
+    './mobile-lite/js/push-subscription.js',
     './mobile-lite/js/warehouse-notifications.js',
     './mobile-lite/js/warehouse-photos.js',
     './mobile-lite/js/warehouse-reports.js',
@@ -163,7 +165,9 @@ self.addEventListener('fetch', (event) => {
     if (url.hostname.includes('deepseek.com') || url.hostname.includes('x.ai')) return;
 
     // 2. فحص التحديثات والأرقام الإصدارية: دائماً شبكة حية بدون كاش نهائياً
-    if (url.pathname.endsWith('version.txt') || url.search.includes('update=') || url.search.includes('t=')) {
+    // push-config.js كمان: ملء رابط سيرفر الإشعارات لازم يوصل فوراً
+    if (url.pathname.endsWith('version.txt') || url.pathname.endsWith('push-config.js') ||
+        url.search.includes('update=') || url.search.includes('t=')) {
         event.respondWith(
             fetch(request, { cache: 'no-store' }).catch(() => caches.match(request))
         );
@@ -240,15 +244,29 @@ async function syncTransactions() {
 // ============================================================
 //  Push Notifications - الإشعارات
 // ============================================================
+// Payload: JSON { title, body, url?, appKey?, notificationId?,
+// tag? } from the warehouse push server, or plain text (legacy).
+// Dormant until mobile-lite/js/push-config.js is filled.
 self.addEventListener('push', (event) => {
+    let payload = {};
+    try {
+        payload = event.data ? event.data.json() : {};
+    } catch (e) {
+        payload = { body: event.data ? event.data.text() : '' };
+    }
+    const title = payload.title || '📊 تطبيق المحاسبة';
     const options = {
-        body: event.data ? event.data.text() : 'لديك تحديث جديد',
+        body: payload.body || 'لديك تحديث جديد',
         icon: './icons/icon-192x192.png',
         badge: './icons/icon-72x72.png',
         vibrate: [100, 50, 100],
         dir: 'rtl',
         lang: 'ar',
+        tag: payload.tag || ('bayan-warehouse-' + (payload.notificationId || 'push')),
         data: {
+            appKey: payload.appKey || 'desktop',
+            notificationId: payload.notificationId || '',
+            url: payload.url || './index.html',
             dateOfArrival: Date.now(),
             primaryKey: 1
         },
@@ -259,8 +277,22 @@ self.addEventListener('push', (event) => {
     };
 
     event.waitUntil(
-        self.registration.showNotification('📊 تطبيق المحاسبة', options)
+        self.registration.showNotification(title, options)
     );
+});
+
+// Subscription rotated by the browser: re-subscribe with the same
+// options and tell open pages to re-register with the push server.
+self.addEventListener('pushsubscriptionchange', (event) => {
+    event.waitUntil((async () => {
+        try {
+            if (event.oldSubscription && event.oldSubscription.options) {
+                await self.registration.pushManager.subscribe(event.oldSubscription.options);
+            }
+        } catch (e) { /* next app open re-subscribes via push-subscription.js */ }
+        const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+        all.forEach((client) => client.postMessage({ type: 'PUSH_SUBSCRIPTION_CHANGED' }));
+    })());
 });
 
 self.addEventListener('notificationclick', (event) => {

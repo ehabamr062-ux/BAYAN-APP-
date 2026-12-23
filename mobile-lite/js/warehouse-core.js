@@ -881,6 +881,48 @@
         return 'تنبيه';
     }
 
+    var FIRESTORE_FREE_BYTES = 1024 * 1024 * 1024; // 1 GiB Spark free tier
+
+    function utf8Bytes(str) {
+        if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str).length;
+        return unescape(encodeURIComponent(str)).length;
+    }
+
+    // Approximate Firestore storage from already-loaded documents:
+    // JSON UTF-8 size + ~64 bytes/document overhead (name + metadata).
+    function estimateStorageUsage(collections) {
+        var groups = [];
+        var totalBytes = 0;
+        var totalDocs = 0;
+        (collections || []).forEach(function (col) {
+            var docs = Array.isArray(col.docs) ? col.docs : [];
+            var bytes = 0;
+            docs.forEach(function (doc) {
+                var json = '';
+                try { json = JSON.stringify(doc || {}); } catch (e) { json = ''; }
+                bytes += utf8Bytes(json) + 64;
+            });
+            groups.push({ key: col.key, label: col.label, count: docs.length, bytes: bytes });
+            totalBytes += bytes;
+            totalDocs += docs.length;
+        });
+        return {
+            groups: groups,
+            totalBytes: totalBytes,
+            totalDocs: totalDocs,
+            freeBytes: FIRESTORE_FREE_BYTES,
+            percent: FIRESTORE_FREE_BYTES ? (totalBytes / FIRESTORE_FREE_BYTES) * 100 : 0
+        };
+    }
+
+    function formatBytes(bytes) {
+        var n = Number(bytes || 0);
+        if (n < 1024) return n + ' بايت';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' كيلوبايت';
+        if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + ' ميجا';
+        return (n / (1024 * 1024 * 1024)).toFixed(2) + ' جيجا';
+    }
+
     var api = {
         DEFAULT_MIN_STOCK: DEFAULT_MIN_STOCK,
         toAsciiDigits: toAsciiDigits,
@@ -918,7 +960,10 @@
         NOTIFICATION_TYPES: NOTIFICATION_TYPES,
         sanitizeWarehouseNotification: sanitizeWarehouseNotification,
         canDeviceReceiveNotification: canDeviceReceiveNotification,
-        notificationTypeLabel: notificationTypeLabel
+        notificationTypeLabel: notificationTypeLabel,
+        FIRESTORE_FREE_BYTES: FIRESTORE_FREE_BYTES,
+        estimateStorageUsage: estimateStorageUsage,
+        formatBytes: formatBytes
     };
 
     if (typeof module !== 'undefined' && module.exports) {
