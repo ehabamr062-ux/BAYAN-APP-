@@ -491,6 +491,7 @@
                 '<div style="flex:1;min-width:220px;"><div style="font-size:21px;font-weight:900;line-height:1.7;">📝 ' + safeName + '</div>' +
                 '<div style="font-size:13.5px;font-weight:700;line-height:1.85;color:' + (dark ? '#cbd5e1' : '#475569') + ';">النواقص قائمة مشتركة بين الكمبيوتر والموبايل ولوحة التحكم، واللي لي عند الناس زي ما هي يوم بيومه أو مستمر.</div></div>' +
                 '<button type="button" aria-label="إغلاق" style="flex:none;min-height:48px;border:1px solid ' + (dark ? '#475569' : '#cbd5e1') + ';background:' + (dark ? '#1e293b' : '#f8fafc') + ';color:' + (dark ? '#f8fafc' : '#0f172a') + ';border-radius:12px;padding:10px 16px;font-family:inherit;font-weight:900;cursor:pointer;" onclick="document.querySelector(\'.notes-modal-overlay\').remove()">✕ إغلاق</button></div>' +
+                '<div id="desktop-device-name-box"></div>' +
                 '<div id="desktop-notes-container"></div></div>';
             document.body.appendChild(overlay);
             if (window.BayanDesktopWarehouse && window.BayanDesktopWarehouse.getClient) {
@@ -500,6 +501,47 @@
                 window.BayanSharedNotes.openNotes('desktop');
                 window.BayanSharedNotes.renderInto('desktop', 'desktop-notes-container');
             }
+            window.renderDesktopDeviceNameBox();
+        };
+
+        window.renderDesktopDeviceNameBox = function () {
+            const box = document.getElementById('desktop-device-name-box');
+            if (!box) return;
+            const client = window.BayanDesktopWarehouse && window.BayanDesktopWarehouse.getClient
+                ? window.BayanDesktopWarehouse.getClient() : null;
+            const st = client && client.getState ? client.getState() : {};
+            const device = st.currentDevice || {};
+            const count = device.nameChangeCount || 0;
+            const limit = device.nameChangeLimit === undefined ? 2 : device.nameChangeLimit;
+            const remaining = Math.max(0, limit - count);
+            const dark = document.body.classList.contains('dark');
+            box.innerHTML =
+                '<div style="border:1px solid ' + (dark ? '#334155' : '#e2e8f0') + ';background:' +
+                (dark ? '#1e293b' : '#f8fafc') + ';border-radius:16px;padding:14px;margin-bottom:12px;">' +
+                '<div style="font-weight:900;line-height:1.8;">📱 اسم الجهاز ده: ' +
+                String(device.name || 'لسه ما اتسجلش').replace(/[<>&"]/g, '') + '</div>' +
+                '<div style="font-size:13px;font-weight:700;line-height:1.85;">غيّرت الاسم ' + count +
+                ' مرة من ' + limit + ' مسموحة، وفاضل لك ' + remaining + ' مرة.' +
+                (remaining > 0 ? '' : ' خلصت مرات التغيير، وصاحب المحل يقدر يسمح لك تاني من لوحة التحكم.') + '</div>' +
+                '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">' +
+                '<input type="text" id="desktop-device-rename-input" maxlength="60" ' +
+                'placeholder="اكتب اسم الجهاز الجديد" value="' +
+                String(device.name || '').replace(/[<>&"]/g, '') + '" ' + (remaining > 0 ? '' : 'disabled ') +
+                'style="flex:1;min-width:200px;box-sizing:border-box;border:1.5px solid ' +
+                (dark ? '#475569' : '#cbd5e1') + ';background:' + (dark ? '#0f172a' : '#ffffff') +
+                ';color:' + (dark ? '#f8fafc' : '#0f172a') +
+                ';border-radius:12px;padding:11px;font-family:inherit;font-size:15px;">' +
+                '<button type="button" ' + (remaining > 0 ? '' : 'disabled ') +
+                'onclick="window.saveDesktopDeviceName()" style="min-height:48px;border:1px solid #0f766e;' +
+                'background:#0f766e;color:#fff;border-radius:12px;padding:11px 16px;font-family:inherit;' +
+                'font-size:15px;font-weight:900;cursor:pointer;">💾 حفظ اسم الجهاز</button></div></div>';
+        };
+        window.saveDesktopDeviceName = async function () {
+            const input = document.getElementById('desktop-device-rename-input');
+            if (!input || !window.BayanDesktopWarehouse) return;
+            const res = await window.BayanDesktopWarehouse.saveDeviceName(input.value);
+            window.renderDesktopDeviceNameBox();
+            return res;
         };
 
         window.toggleNotesSettingsPanel = function() {

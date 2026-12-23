@@ -501,7 +501,7 @@
         function relevantDeviceKey(d) {
             if (!d) return '';
             var p = core.sanitizeDevicePermissions(d.permissions);
-            return [d.id, d.name, d.appType, d.status, p.viewCostValue, p.withdraw,
+            return [d.id, d.name, d.appType, d.status, p.viewCostValue, p.withdraw, d.nameChangeCount, d.nameChangeLimit,
                 core.isDeviceOnline(d) ? 'online' : 'offline'].join('|');
         }
 
@@ -1700,12 +1700,27 @@
         }
 
         async function setDeviceName(name) {
-            var clean = String(name || '').trim();
+            var clean = String(name || '').trim().slice(0, 60);
             if (!clean) return { ok: false, message: 'اكتب اسم الجهاز الأول' };
+            var device = currentDevice ? core.sanitizeWarehouseDevice(currentDevice) : null;
+            var firstName = deviceNeedsName || !device || !device.name;
+            if (device && device.name === clean) {
+                deviceNeedsName = false;
+                return { ok: true, unchanged: true,
+                    remaining: core.deviceRenameRemaining(device) };
+            }
+            if (!firstName && role !== 'admin' && !core.canRenameDevice(device)) {
+                return { ok: false, code: 'RENAME_LIMIT',
+                    message: 'خلصت مرات تغيير اسم الجهاز المسموحة (' + device.nameChangeLimit +
+                        '). اطلب من صاحب المحل يسمح لك من لوحة التحكم، قسم الأجهزة المتصلة.' };
+            }
+            var count = device ? device.nameChangeCount : 0;
+            if (!firstName && role !== 'admin') count += 1;
             safeSetLocalStorage(deviceStorageKey('name'), clean);
             deviceNeedsName = false;
             if (currentDevice) {
-                currentDevice = Object.assign({}, currentDevice, { name: clean });
+                currentDevice = Object.assign({}, currentDevice,
+                    { name: clean, nameChangeCount: count });
                 devicesMap[currentDevice.id] = currentDevice;
                 cacheCurrentDevice(activeSerial);
             }
@@ -1714,11 +1729,34 @@
             if (serial && db && currentDevice) {
                 try {
                     await db.collection('users').doc(serial).collection('warehouse_devices')
-                        .doc(currentDevice.id).set({ name: clean }, { merge: true });
+                        .doc(currentDevice.id).set(
+                            { name: clean, nameChangeCount: count }, { merge: true });
                 } catch (e) {}
             }
             emitState();
-            return { ok: true };
+            return { ok: true, nameChangeCount: count,
+                remaining: currentDevice ? core.deviceRenameRemaining(currentDevice) : 2 };
+        }
+
+        async function setDeviceNameLimit(deviceId, limit) {
+            var denied = requireAdmin('سماح تغيير اسم الجهاز');
+            if (denied) return denied;
+            var cleanLimit = Math.max(0, Math.min(99, Math.floor(Number(limit) || 0)));
+            var serial = activeSerial || currentSerial();
+            var db = typeof getDb === 'function' ? getDb() : null;
+            if (!serial || !db) return { ok: false, message: 'تعذر الحفظ — تأكد من النت' };
+            try {
+                await db.collection('users').doc(serial).collection('warehouse_devices')
+                    .doc(String(deviceId)).set({ nameChangeLimit: cleanLimit }, { merge: true });
+                if (devicesMap[deviceId]) {
+                    devicesMap[deviceId] = Object.assign({}, devicesMap[deviceId],
+                        { nameChangeLimit: cleanLimit });
+                    emitState();
+                }
+                return { ok: true, nameChangeLimit: cleanLimit };
+            } catch (err) {
+                return { ok: false, message: 'تعذر حفظ سماح تغيير الاسم — حاول تاني' };
+            }
         }
 
         async function setShowCostValue(show) {
@@ -1910,6 +1948,7 @@
             refreshSettingsAndDevice: refreshSettingsAndDevice,
             setDeviceStatus: setDeviceStatus,
             setDevicePermissions: setDevicePermissions,
+            setDeviceNameLimit: setDeviceNameLimit,
             sendNotification: sendNotification,
             markNotificationRead: markNotificationRead,
             markAllNotificationsRead: markAllNotificationsRead,

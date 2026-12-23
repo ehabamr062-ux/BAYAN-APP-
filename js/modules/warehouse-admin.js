@@ -6,7 +6,7 @@
 (function (global) {
     'use strict';
 
-    var ADMIN_VERSION = '1.0.14';
+    var ADMIN_VERSION = '1.0.15';
     var UNITS = ['قطعة', 'كرتونة', 'كيس', 'علبة', 'زجاجة', 'كيلو', 'لتر', 'دستة', 'باكو', 'شوال'];
     var LS_SERIAL_KEY = 'bayan_wh_admin_serial_v1';
     var LS_PIN_HASH_PREFIX = 'bayan_wh_admin_pin_hash_';
@@ -614,7 +614,19 @@
                         'window.BayanWarehouseAdmin.toggleDevicePermission(\'' + esc(d.id) + '\',\'withdraw\')') +
                     '</div>' +
                     (st.settings && st.settings.showCostValue === false
-                        ? '<div style="margin-top:6px;font-weight:800;">🙈 ملحوظة: الإظهار العام مقفول من فوق، فالقيمة مخفية عن الكل مهما كانت علامة الصح هنا.</div>' : '');
+                        ? '<div style="margin-top:6px;font-weight:800;">🙈 ملحوظة: الإظهار العام مقفول من فوق، فالقيمة مخفية عن الكل مهما كانت علامة الصح هنا.</div>' : '') +
+                    '<div style="margin-top:12px;border-top:1px solid rgba(127,127,127,.25);padding-top:10px;">' +
+                    '<div style="font-weight:900;line-height:1.8;">✏️ تغيير اسم الجهاز: غيّر ' +
+                    (d.nameChangeCount || 0) + ' مرة من ' +
+                    (d.nameChangeLimit === undefined ? 2 : d.nameChangeLimit) + ' مسموحة</div>' +
+                    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;">' +
+                    '<label style="font-weight:800;">العدد المسموح الكلي</label>' +
+                    '<input type="number" min="0" max="99" step="1" id="wa-rename-limit-' + esc(d.id) +
+                    '" class="wa-input" style="width:90px;" value="' +
+                    (d.nameChangeLimit === undefined ? 2 : d.nameChangeLimit) + '">' +
+                    '<button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.saveDeviceNameLimit(\'' +
+                    esc(d.id) + '\')">💾 حفظ السماح</button></div>' +
+                    '<div style="opacity:.85;line-height:1.8;">الجهاز يقدر يغير اسمه مرتين بس، وبعد كده تزود العدد من هنا عشان تسمح له تاني.</div></div>';
             }
             html += '</div>';
         });
@@ -718,6 +730,17 @@
         var res = await initAdminSyncClient().setDevicePermissions(deviceId, patch);
         showToast(res.ok ? (patch[field] ? '✅ اتفعّلت الصلاحية وبقى جنبها علامة صح' : '⛔ اتلغت الصلاحية واتشالت علامة الصح') : ('⚠️ ' + (res.message || 'تعذر الحفظ')),
             res.ok ? 'success' : 'error');
+        if (res.ok) flash('device-' + deviceId);
+        renderAdminShell();
+    }
+
+    async function saveDeviceNameLimit(deviceId) {
+        var input = document.getElementById('wa-rename-limit-' + deviceId);
+        var limit = input ? Number(input.value) : 2;
+        var res = await initAdminSyncClient().setDeviceNameLimit(deviceId, limit);
+        showToast(res.ok
+            ? '✅ اتحفظ السماح: الجهاز يقدر يغير اسمه ' + res.nameChangeLimit + ' مرة إجمالاً'
+            : ('⚠️ ' + (res.message || 'تعذر الحفظ')), res.ok ? 'success' : 'error');
         if (res.ok) flash('device-' + deviceId);
         renderAdminShell();
     }
@@ -1595,6 +1618,7 @@
         toggleCostValue: toggleCostValue,
         setDeviceStatus: setDeviceStatus,
         toggleDevicePermission: toggleDevicePermission,
+        saveDeviceNameLimit: saveDeviceNameLimit,
         onNotificationInput: onNotificationInput,
         submitNotification: submitNotification
     };

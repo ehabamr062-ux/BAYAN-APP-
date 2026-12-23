@@ -317,7 +317,9 @@
             document.getElementById('dwh-device-name');
         var name = typeof nameOverride === 'string' ? nameOverride : (input ? input.value : '');
         var res = await initClient().setDeviceName(name);
-        notify(res.ok ? '✅ اتحفظ اسم الجهاز' : ('⚠️ ' + (res.message || 'اكتب اسم الجهاز')), res.ok ? 'success' : 'error');
+        notify(res.ok ? ('✅ اتحفظ اسم الجهاز' + (res.unchanged ? '' :
+            '، وفاضل لك ' + (res.remaining === undefined ? '' : res.remaining) + ' مرة تغيير'))
+            : ('⚠️ ' + (res.message || 'اكتب اسم الجهاز')), res.ok ? 'success' : 'error');
         updateAppDeviceGate(initClient().getState());
         if (state.isOpen) render();
         return res;

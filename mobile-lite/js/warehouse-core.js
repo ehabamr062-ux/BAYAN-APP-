@@ -799,7 +799,10 @@
             firstSeenAt: d.firstSeenAt || ts,
             lastSeenAt: d.lastSeenAt || ts,
             approvedAt: d.approvedAt || null,
-            approvedBy: String(d.approvedBy || '')
+            approvedBy: String(d.approvedBy || ''),
+            nameChangeCount: Math.max(0, Math.floor(Number(d.nameChangeCount) || 0)),
+            nameChangeLimit: d.nameChangeLimit === undefined || d.nameChangeLimit === null
+                ? 2 : Math.max(0, Math.floor(Number(d.nameChangeLimit) || 0))
         };
     }
 
@@ -819,6 +822,14 @@
         return sanitizeDevicePermissions(device.permissions).viewCostValue;
     }
 
+    function deviceRenameRemaining(device) {
+        var d = sanitizeWarehouseDevice(device || {});
+        return Math.max(0, d.nameChangeLimit - d.nameChangeCount);
+    }
+    function canRenameDevice(device) {
+        if (!device || device.appType === 'admin') return true;
+        return deviceRenameRemaining(device) > 0;
+    }
     function canDeviceWithdraw(device) {
         if (!device) return false;
         if (device.appType === 'admin') return true;
@@ -1018,6 +1029,8 @@
         isDeviceOnline: isDeviceOnline,
         canViewCostValue: canViewCostValue,
         canDeviceWithdraw: canDeviceWithdraw,
+        deviceRenameRemaining: deviceRenameRemaining,
+        canRenameDevice: canRenameDevice,
         deviceAccessState: deviceAccessState,
         NOTIFICATION_TYPES: NOTIFICATION_TYPES,
         sanitizeWarehouseNotification: sanitizeWarehouseNotification,

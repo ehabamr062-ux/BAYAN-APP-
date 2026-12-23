@@ -22,11 +22,11 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="css/mobile-style.css?v=1.0.21">
-    <link rel="stylesheet" href="css/warehouse.css?v=1.0.21">
+    <link rel="stylesheet" href="css/mobile-style.css?v=1.0.22">
+    <link rel="stylesheet" href="css/warehouse.css?v=1.0.22">
     <!-- Whole-program device approval: fail closed before first paint if
          this saved-serial device is not locally proven approved. -->
-    <script src="js/device-gate.js?v=1.0.21"></script>
+    <script src="js/device-gate.js?v=1.0.22"></script>
     <script>window.BayanDeviceGate && window.BayanDeviceGate.prime('mobile');</script>
 </head>
 <body>
@@ -203,6 +203,12 @@
 
         <!-- «مخزني» Warehouse Tab View (Items, Movements, Reports, Live Dashboard) -->
         <div id="mobile-warehouse-view" class="wh-view" style="display: none;"></div>
+
+        <!-- «النواقص» Shortages Tab View -->
+        <div id="mobile-shortages-view" style="display: none; padding: 14px 12px 96px;">
+            <div style="font-size:20px;font-weight:900;margin-bottom:12px;">🧾 النواقص والملاحظات</div>
+            <div id="mobile-shortages-container"></div>
+        </div>
 
     </div>
 
@@ -672,6 +678,22 @@
                     </div>
                 </div>
 
+                <!-- Device Name Section -->
+                <div class="settings-accordion-item" id="acc-item-device-name">
+                    <div class="settings-accordion-header" onclick="window.toggleSettingsAccordion('acc-item-device-name')">
+                        <div class="acc-header-title">
+                            <span class="acc-icon-wrap" style="color: #f59e0b; background: rgba(245, 158, 11, 0.15);">
+                                <i class="fa-solid fa-mobile-screen"></i>
+                            </span>
+                            <span>اسم الجهاز</span>
+                        </div>
+                        <i class="fa-solid fa-chevron-down acc-chevron"></i>
+                    </div>
+                    <div class="settings-accordion-body">
+                        <div id="mobile-device-name-container"></div>
+                    </div>
+                </div>
+
                 <!-- Notes & Shortages Section -->
                 <div class="settings-accordion-item" id="acc-item-notes">
                     <div class="settings-accordion-header" onclick="window.toggleSettingsAccordion('acc-item-notes'); if(window.BayanSharedNotes) window.BayanSharedNotes.openNotes('mobile');">
@@ -703,9 +725,9 @@
                         <div style="font-size: 12.5px; color: var(--text-secondary); line-height: 1.7;">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
                                 <strong style="color: var(--text-primary); font-size: 13.5px;">تطبيق بيان لايت (Bayan Mobile Lite)</strong>
-                                <span style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px;">v1.0.21</span>
+                                <span style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px;">v1.0.22</span>
                             </div>
-                            <div>الإصدار: <strong style="color: var(--text-primary);">v1.0.21</strong> • الإصدار المستقر + نظام مخزني 🚀</div>
+                            <div>الإصدار: <strong style="color: var(--text-primary);">v1.0.22</strong> • الإصدار المستقر + نظام مخزني 🚀</div>
                             <div>الربط السحابي: Firebase Firestore Live Realtime ⚡</div>
                             <div style="margin-top: 8px; color: var(--text-muted); font-size: 11.5px; border-top: 1px solid var(--border-glass); padding-top: 8px;">نظام محاسبي ذكي مصمم خصيصاً لمتابعة وإدارة المبيعات والمصروفات اليومية والمخزن للهواتف الذكية.</div>
                             
@@ -802,9 +824,9 @@
             <i class="fa-solid fa-circle-plus" style="color: #3b82f6; font-size: 22px;"></i>
             <span>إضافة</span>
         </a>
-        <a class="nav-item" onclick="window.shareViaWhatsApp()">
-            <i class="fa-brands fa-whatsapp" style="color: #25d366;"></i>
-            <span>واتساب</span>
+        <a class="nav-item" id="nav-item-shortages" onclick="window.BayanWarehouseUI && window.BayanWarehouseUI.switchMainTab('shortages')">
+            <i class="fa-solid fa-list-check" style="color: #f59e0b;"></i>
+            <span>النواقص</span>
         </a>
         <a class="nav-item" id="nav-item-settings" onclick="window.openSettingsModal()">
             <i class="fa-solid fa-gear" style="color: #38bdf8;"></i>
@@ -823,17 +845,17 @@
     <script src="js/jsqr.min.js"></script>
 
     <!-- Mobile Application Scripts -->
-    <script src="js/sync-core.js?v=1.0.21"></script>
-    <script src="js/mobile-app.js?v=1.0.21"></script>
-    <script src="js/warehouse-core.js?v=1.0.21"></script>
-    <script src="js/warehouse-sync.js?v=1.0.21"></script>
-    <script src="js/push-config.js?v=1.0.21"></script>
-    <script src="js/push-subscription.js?v=1.0.21"></script>
-    <script src="js/warehouse-notifications.js?v=1.0.21"></script>
-    <script src="js/shared-notes.js?v=1.0.21"></script>
-    <script src="js/warehouse-photos.js?v=1.0.21"></script>
-    <script src="js/warehouse-reports.js?v=1.0.21"></script>
-    <script src="js/warehouse-ui.js?v=1.0.21"></script>
+    <script src="js/sync-core.js?v=1.0.22"></script>
+    <script src="js/mobile-app.js?v=1.0.22"></script>
+    <script src="js/warehouse-core.js?v=1.0.22"></script>
+    <script src="js/warehouse-sync.js?v=1.0.22"></script>
+    <script src="js/push-config.js?v=1.0.22"></script>
+    <script src="js/push-subscription.js?v=1.0.22"></script>
+    <script src="js/warehouse-notifications.js?v=1.0.22"></script>
+    <script src="js/shared-notes.js?v=1.0.22"></script>
+    <script src="js/warehouse-photos.js?v=1.0.22"></script>
+    <script src="js/warehouse-reports.js?v=1.0.22"></script>
+    <script src="js/warehouse-ui.js?v=1.0.22"></script>
 
 </body>
 </html>

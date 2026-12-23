@@ -186,7 +186,61 @@ function createDevice(name, role, db, received) {
     const owed=ui.BayanSharedNotes.renderSection('admin');
     assert.ok(owed.includes('يوم بيومه')); assert.ok(owed.includes('مستمر ودائم'));
     const src=fs.readFileSync(path.join(__dirname,'../js/shared-notes.js'),'utf8');
-    assert.ok(src.includes('body.dark .bn-card')); assert.ok(src.includes('overflow-wrap:anywhere'));
+    assert.ok(src.includes('body.dark .bn-card')); assert.ok(src.includes('body.light-mode .bn-card'));
+    assert.ok(src.includes('grid-template-columns:auto auto minmax(0,1fr)'),
+        'shortage item is a grid so the name gets the full width below');
+    assert.ok(src.includes('.bn-main{grid-column:1/-1'), 'item name spans full card width');
+    assert.ok(!src.includes('overflow-wrap:anywhere'), 'no anywhere wrapping squeezing Arabic letter by letter');
     console.log('ok - notes UI numbered, checkbox states, readers, owed modes, dark readable');
+    // Device rename: first naming free, then max 2, admin raises the limit.
+    let r=await phone.client.setDeviceName('موبايل عمرو الجديد');
+    assert.strictEqual(r.ok,true); assert.strictEqual(r.remaining,1);
+    r=await phone.client.setDeviceName('موبايل عمرو الأخير');
+    assert.strictEqual(r.ok,true); assert.strictEqual(r.remaining,0);
+    r=await phone.client.setDeviceName('اسم تالت');
+    assert.strictEqual(r.ok,false); assert.strictEqual(r.code,'RENAME_LIMIT');
+    const phoneId=phone.client.getState().currentDevice.id;
+    assert.strictEqual((await phone.client.setDeviceNameLimit(phoneId,5)).code,'ADMIN_ONLY');
+    r=await admin.client.setDeviceNameLimit(phoneId,3); await tick();
+    assert.strictEqual(r.ok,true);
+    r=await phone.client.setDeviceName('اسم بعد سماح اللوحة');
+    assert.strictEqual(r.ok,true,'admin allowance lets the device rename again');
+    assert.strictEqual(core.deviceRenameRemaining({nameChangeCount:2,nameChangeLimit:2}),0);
+    assert.strictEqual(core.sanitizeWarehouseDevice({}).nameChangeLimit,2,'default rename limit is two');
+    console.log('ok - rename twice max, then admin allowance from connected devices');
+    // Mobile bottom tab + desktop orange notes button with جديد badge.
+    const mobileHtml=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+    assert.ok(mobileHtml.includes('id="nav-item-shortages"'));
+    assert.ok(mobileHtml.includes("switchMainTab('shortages')"));
+    assert.ok(mobileHtml.includes('id="mobile-shortages-view"'));
+    assert.ok(mobileHtml.includes('id="mobile-device-name-container"'));
+    const desktopHtml=fs.readFileSync(path.join(__dirname,'../../index.html'),'utf8');
+    assert.ok(desktopHtml.includes('notes-new-badge">جديد</span>'));
+    assert.ok(desktopHtml.includes('headerNotesBoxNameBtn">ملاحظات</span>'),'notes name stays ملاحظات');
+    const pageCss=fs.readFileSync(path.join(__dirname,'../../css/components/page-elements.css'),'utf8');
+    assert.ok(pageCss.includes('.btn-notes-action') && pageCss.includes('#f97316'),'orange notes button');
+    assert.ok(pageCss.includes('.notes-new-badge'));
+    console.log('ok - shortages bottom tab, device rename settings, orange جديد notes button');
+    // Shortage textarea clears after a successful add, even when a live
+    // re-render swapped the textarea node during the await.
+    const oldBox={id:'bn-shortage-text-mobile',value:'سكر\nزيت'};
+    const newBox={id:'bn-shortage-text-mobile',value:'سكر\nزيت'};
+    let currentBox=oldBox;
+    const ui2={console,Date,Math,JSON,Number,String,Boolean,Array,Object,Promise,
+      document:{head:{appendChild(){}},body:{appendChild(){}},
+        getElementById(id){return id==='bn-shortage-text-mobile'?currentBox:null;},
+        createElement(){return {style:{}};}},
+      localStorage:{getItem:()=>null,setItem(){},removeItem(){}}};
+    ui2.window=ui2;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../js/shared-notes.js'),'utf8'),ui2);
+    ui2.BayanSharedNotes.attach('mobile',{
+      async addShortages(){ currentBox=newBox; return {ok:true,added:2,synced:true}; },
+      markShortagesRead(){}
+    },{toast(){},state:{shortages:[],shortageReads:[]}});
+    ui2.BayanSharedNotes.draft('mobile',oldBox);
+    await ui2.BayanSharedNotes.addShortages('mobile');
+    assert.strictEqual(newBox.value,'','textarea empties after successful add');
+    assert.strictEqual(oldBox.value,'');
+    console.log('ok - shortage writing box empties after successful add on all apps');
     console.log('ALL SHARED NOTES TESTS PASSED');
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -7,7 +7,7 @@
     'use strict';
 
     var uiState = {
-        activeMainTab: 'home', // 'home' | 'warehouse'
+        activeMainTab: 'home', // 'home' | 'warehouse' | 'shortages'
         activeSubTab: 'items', // 'items' | 'live' | 'reports' | 'photos'
         searchQuery: '',
         sortBy: 'alpha',       // 'alpha' | 'low_stock'
@@ -109,7 +109,9 @@
                 if (uiState.activeMainTab === 'warehouse' || costFlipped) {
                     renderWarehouseView();
                 }
+                renderDeviceNameSettings();
                 updateWarehouseNavBadge();
+                updateShortagesNavBadge();
             },
             onSyncStatus: function (status) {
                 uiState.syncState.syncStatus = status;
@@ -137,7 +139,8 @@
         }
         if (global.BayanSharedNotes) {
             global.BayanSharedNotes.attach('mobile', syncClient, {
-                toast: notify, state: uiState.syncState, containerId: 'mobile-notes-container'
+                toast: notify, state: uiState.syncState, containerId: 'mobile-notes-container',
+                containerIds: ['mobile-notes-container', 'mobile-shortages-container']
             });
             global.BayanSharedNotes.renderInto('mobile', 'mobile-notes-container');
         }
@@ -174,22 +177,79 @@
     }
 
     function switchMainTab(tab) {
-        uiState.activeMainTab = tab === 'warehouse' ? 'warehouse' : 'home';
+        uiState.activeMainTab = (tab === 'warehouse' || tab === 'shortages') ? tab : 'home';
         var homeEl = document.getElementById('mobile-home-view');
         var whEl = document.getElementById('mobile-warehouse-view');
+        var shEl = document.getElementById('mobile-shortages-view');
         var navHome = document.getElementById('nav-item-home');
         var navWh = document.getElementById('nav-item-warehouse');
+        var navSh = document.getElementById('nav-item-shortages');
 
         if (homeEl) homeEl.style.display = uiState.activeMainTab === 'home' ? '' : 'none';
         if (whEl) whEl.style.display = uiState.activeMainTab === 'warehouse' ? 'flex' : 'none';
+        if (shEl) shEl.style.display = uiState.activeMainTab === 'shortages' ? 'block' : 'none';
         if (navHome) navHome.classList.toggle('active', uiState.activeMainTab === 'home');
         if (navWh) navWh.classList.toggle('active', uiState.activeMainTab === 'warehouse');
+        if (navSh) navSh.classList.toggle('active', uiState.activeMainTab === 'shortages');
 
         if (uiState.activeMainTab === 'warehouse') {
             initClient().start();
             renderWarehouseView();
+        } else if (uiState.activeMainTab === 'shortages') {
+            initClient().start();
+            if (global.BayanSharedNotes) {
+                global.BayanSharedNotes.openNotes('mobile');
+                global.BayanSharedNotes.renderInto('mobile', 'mobile-shortages-container');
+            }
         }
         window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function updateShortagesNavBadge() {
+        var navBtn = document.getElementById('nav-item-shortages');
+        if (!navBtn) return;
+        var pending = (uiState.syncState.shortages || []).filter(function (i) {
+            return !i.done;
+        }).length;
+        var badge = navBtn.querySelector('.wh-nav-dot');
+        if (pending > 0) {
+            if (!badge) {
+                badge = document.createElement('span');
+                badge.className = 'wh-nav-dot';
+                badge.style.cssText = 'position:absolute;top:4px;left:18%;background:#f59e0b;color:#fff;font-size:10px;font-weight:800;min-width:16px;height:16px;border-radius:999px;display:flex;align-items:center;justify-content:center;padding:0 4px;';
+                navBtn.style.position = 'relative';
+                navBtn.appendChild(badge);
+            }
+            badge.textContent = pending > 99 ? '99+' : String(pending);
+        } else if (badge) {
+            badge.remove();
+        }
+    }
+
+    var deviceNameRenderKey = '';
+    function renderDeviceNameSettings() {
+        var el = document.getElementById('mobile-device-name-container');
+        if (!el || !core()) return;
+        var device = uiState.syncState.currentDevice || {};
+        var count = device.nameChangeCount || 0;
+        var limit = device.nameChangeLimit === undefined ? 2 : device.nameChangeLimit;
+        var remaining = core().deviceRenameRemaining(device);
+        var key = [device.name || '', count, limit].join('|');
+        if (key === deviceNameRenderKey && el.innerHTML) return;
+        deviceNameRenderKey = key;
+        el.innerHTML =
+            '<div style="font-size:13px;line-height:1.9;margin-bottom:10px;">اسم الجهاز الحالي: <strong>' +
+            esc(device.name || 'لسه ما اتسجلش') + '</strong><br>غيّرت الاسم ' + count +
+            ' مرة من ' + limit + ' مسموحة، وفاضل لك ' + remaining + ' مرة.' +
+            (remaining > 0 ? '' : '<br>خلصت مرات التغيير، وصاحب المحل يقدر يسمح لك تاني من لوحة التحكم.') +
+            '</div>' +
+            '<input type="text" id="mobile-device-rename-input" class="wh-search-input" ' +
+            'style="width:100%;box-sizing:border-box;" maxlength="60" ' +
+            'placeholder="اكتب اسم الجهاز الجديد" value="' + esc(device.name || '') + '"' +
+            (remaining > 0 ? '' : ' disabled') + '>' +
+            '<button type="button" class="wh-act-btn" style="width:100%;margin-top:10px;min-height:48px;" ' +
+            'onclick="window.BayanWarehouseUI.saveDeviceName(document.getElementById(\'mobile-device-rename-input\').value)"' +
+            (remaining > 0 ? '' : ' disabled') + '>💾 حفظ اسم الجهاز</button>';
     }
 
     function setSubTab(sub) {
@@ -293,7 +353,12 @@
             document.getElementById('wh-device-name');
         var name = typeof nameOverride === 'string' ? nameOverride : (input ? input.value : '');
         var res = await initClient().setDeviceName(name);
-        notify(res.ok ? '✅ اتحفظ اسم الجهاز' : ('⚠️ ' + (res.message || 'اكتب اسم الجهاز')), res.ok ? 'success' : 'error');
+        notify(res.ok
+            ? ('✅ اتحفظ اسم الجهاز' + (res.unchanged ? '' :
+                '، وفاضل لك ' + (res.remaining === undefined ? '' : res.remaining) + ' مرة تغيير'))
+            : ('⚠️ ' + (res.message || 'اكتب اسم الجهاز')), res.ok ? 'success' : 'error');
+        deviceNameRenderKey = '';
+        renderDeviceNameSettings();
         updateAppDeviceGate(initClient().getState());
         if (uiState.activeMainTab === 'warehouse') renderWarehouseView();
         return res;
@@ -643,6 +708,7 @@
 
     global.BayanWarehouseUI = {
         switchMainTab: switchMainTab,
+        renderDeviceNameSettings: renderDeviceNameSettings,
         setSubTab: setSubTab,
         showMoreItems: showMoreItems,
         scanBarcode: scanBarcode,

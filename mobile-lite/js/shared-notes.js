@@ -39,7 +39,7 @@
         var st = document.createElement('style');
         st.id = 'bayan-notes-styles';
         st.textContent = [
-            '.bn-wrap{direction:rtl;font-family:inherit;color:#0f172a;overflow-wrap:anywhere}',
+            '.bn-wrap{direction:rtl;font-family:inherit;color:#0f172a;width:100%;max-width:100%;box-sizing:border-box}',
             '.bn-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}',
             '.bn-tab{flex:1;min-width:140px;min-height:48px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;border-radius:12px;font-family:inherit;font-size:15px;font-weight:900;cursor:pointer;padding:10px;line-height:1.6}',
             '.bn-tab.active{background:#0f766e;border-color:#0f766e;color:#fff}',
@@ -51,16 +51,16 @@
             '.bn-btn{border:1px solid #0f766e;background:#0f766e;color:#fff;border-radius:12px;padding:11px 16px;min-height:48px;font-family:inherit;font-size:15px;font-weight:900;cursor:pointer;line-height:1.6;white-space:normal}',
             '.bn-btn.secondary{background:#fff;color:#0f766e}.bn-btn.danger{background:#dc2626;border-color:#dc2626}.bn-btn.small{min-height:44px;padding:8px 11px;font-size:13px}',
             '.bn-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.bn-row .bn-btn{flex:1}',
-            '.bn-list{display:flex;flex-direction:column;gap:9px}',
-            '.bn-item{display:flex;gap:10px;align-items:flex-start;border:1px solid #e2e8f0;background:#f8fafc;border-radius:14px;padding:12px}',
+            '.bn-list{display:flex;flex-direction:column;gap:9px;width:100%;box-sizing:border-box}',
+            '.bn-item{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:10px;align-items:center;width:100%;box-sizing:border-box;border:1px solid #e2e8f0;background:#f8fafc;border-radius:14px;padding:12px}',
             '.bn-item.done{background:#ecfdf5;border-color:#6ee7b7}',
             '.bn-num{flex:none;width:34px;height:34px;border-radius:50%;background:#0f766e;color:#fff;font-weight:900;display:flex;align-items:center;justify-content:center;font-size:15px}',
             '.bn-check{flex:none;width:44px;height:44px;border-radius:12px;border:2px solid #94a3b8;background:#fff;color:#fff;font-size:24px;font-weight:900;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}',
             '.bn-check.on{background:#059669;border-color:#059669}',
-            '.bn-main{flex:1;min-width:0}.bn-text{display:block;font-size:16px;font-weight:900;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}',
+            '.bn-main{grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box}.bn-text{display:block;font-size:16px;font-weight:900;line-height:1.8;white-space:normal;word-break:normal;overflow-wrap:break-word}',
             '.bn-item.done .bn-text{text-decoration:line-through;color:#065f46}',
-            '.bn-meta{display:block;font-size:12.5px;font-weight:700;color:#475569;line-height:1.8;overflow-wrap:anywhere}',
-            '.bn-state{flex:none;font-size:11px;font-weight:900;border-radius:999px;padding:4px 9px;background:#fef3c7;color:#92400e}',
+            '.bn-meta{display:block;font-size:12.5px;font-weight:700;color:#475569;line-height:1.8;word-break:normal;overflow-wrap:break-word}',
+            '.bn-state{justify-self:end;font-size:11px;white-space:nowrap;font-weight:900;border-radius:999px;padding:4px 9px;background:#fef3c7;color:#92400e}',
             '.bn-state.done{background:#059669;color:#fff}',
             '.bn-reader{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border:1px solid #e2e8f0;background:#f8fafc;border-radius:12px;padding:10px 12px;font-weight:800;line-height:1.8}',
             '.bn-empty{text-align:center;padding:24px 12px;color:#64748b;font-weight:800;line-height:1.9}',
@@ -78,7 +78,8 @@
             'body.dark .bn-btn.secondary,html.dark .bn-btn.secondary{background:#1e293b;color:#5eead4}',
             'body.dark .bn-empty,html.dark .bn-empty{color:#cbd5e1}',
             '@media (prefers-color-scheme:dark){.bn-wrap{color:#f8fafc}.bn-card{background:#111827;border-color:#334155}.bn-tab{background:#1e293b;color:#f8fafc;border-color:#475569}.bn-sub,.bn-meta{color:#cbd5e1}.bn-input,.bn-select{background:#0f172a;color:#f8fafc;border-color:#475569}.bn-item,.bn-reader{background:#1e293b;border-color:#334155}.bn-item.done{background:#052e2b}.bn-check{background:#0f172a}}',
-            '@media (max-width:560px){.bn-card{padding:12px}.bn-item{padding:10px}.bn-tab{min-width:120px}}'
+            'body.light-mode .bn-wrap{color:#0f172a}body.light-mode .bn-card{background:#fff;border-color:#e2e8f0}body.light-mode .bn-tab{background:#f8fafc;color:#0f172a;border-color:#cbd5e1}body.light-mode .bn-tab.active{background:#0f766e;color:#fff}body.light-mode .bn-sub,body.light-mode .bn-meta{color:#475569}body.light-mode .bn-input,body.light-mode .bn-select{background:#fff;color:#0f172a;border-color:#cbd5e1}body.light-mode .bn-item,body.light-mode .bn-reader{background:#f8fafc;border-color:#e2e8f0}body.light-mode .bn-item.done{background:#ecfdf5}body.light-mode .bn-check{background:#fff}body.light-mode .bn-empty{color:#64748b}',
+            '@media (max-width:560px){.bn-card{padding:12px}.bn-item{padding:10px;gap:8px}.bn-tab{min-width:120px}.bn-text{font-size:15.5px}}'
         ].join('\n');
         document.head.appendChild(st);
     }
@@ -88,7 +89,8 @@
         instances[appKey] = {
             appKey: appKey, client: client, admin: Boolean(opts.admin),
             toast: typeof opts.toast === 'function' ? opts.toast : function () {},
-            state: opts.state || {}, tab: 'shortages', containerId: opts.containerId || '', drafts: {},
+            state: opts.state || {}, tab: 'shortages', containerId: opts.containerId || '',
+            containers: opts.containerIds || (opts.containerId ? [opts.containerId] : []), drafts: {},
             lastReadMarkAt: 0
         };
         return instances[appKey];
@@ -97,12 +99,21 @@
         var inst = instances[appKey];
         if (!inst) return;
         inst.state = state || inst.state;
-        if (inst.containerId) renderInto(appKey, inst.containerId);
+        if (inst.containerId && document.getElementById(inst.containerId)) {
+            renderInto(appKey, inst.containerId);
+        }
     }
     function renderInto(appKey, containerId) {
         var inst = instances[appKey];
         if (!inst || typeof document === 'undefined') return;
         inst.containerId = containerId;
+        if (inst.containers.indexOf(containerId) === -1) inst.containers.push(containerId);
+        inst.containers.forEach(function (id) {
+            if (id !== containerId) {
+                var other = document.getElementById(id);
+                if (other) other.innerHTML = '';
+            }
+        });
         var el = document.getElementById(containerId);
         if (!el) return;
         // Preserve unsaved typing across live re-renders.
@@ -199,7 +210,7 @@
                     '<span class="bn-state' + (item.done ? ' done' : '') + '">' +
                     (item.done ? '✓ اتجاب' : 'لسه ناقص') + '</span>';
                 if (inst.admin) {
-                    h += '<span class="bn-row" style="margin:0">' +
+                    h += '<span class="bn-row" style="margin:0;grid-column:1/-1;width:100%">' +
                         '<button type="button" class="bn-btn secondary small" title="طلّع فوق" onclick="window.BayanSharedNotes.moveShortage(\'' + esc(appKey) + '\',\'' + esc(item.id) + '\',\'up\')">⬆️</button>' +
                         '<button type="button" class="bn-btn secondary small" title="نزّل تحت" onclick="window.BayanSharedNotes.moveShortage(\'' + esc(appKey) + '\',\'' + esc(item.id) + '\',\'down\')">⬇️</button>' +
                         '<button type="button" class="bn-btn danger small" onclick="window.BayanSharedNotes.deleteShortage(\'' + esc(appKey) + '\',\'' + esc(item.id) + '\')">🗑️ حذف</button></span>';
@@ -224,9 +235,17 @@
         var inst = instances[appKey];
         var el = document.getElementById('bn-shortage-text-' + appKey);
         if (!inst || !el) return;
+        var textId = el.id;
         var res = await inst.client.addShortages(el.value);
         if (!res.ok) { inst.toast('⚠️ ' + res.message, 'error'); return; }
-        el.value = ''; delete inst.drafts[el.id];
+        // Live re-renders during the await replace the textarea node, so
+        // clearing the captured (detached) element left the text visible.
+        // Clear the current element and pin the draft empty so the next
+        // render cannot resurrect the submitted text.
+        inst.drafts[textId] = '';
+        var current = document.getElementById(textId);
+        if (current) current.value = '';
+        el.value = '';
         inst.toast(res.synced
             ? '✅ اتضافت ' + res.added + ' نواقص واتبعت إشعار للأجهزة'
             : '📦 اتحفظت النواقص محلياً وهتتزامن ويوصل الإشعار عند رجوع النت', 'success');
