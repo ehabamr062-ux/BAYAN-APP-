@@ -1,9 +1,9 @@
 // ============================================================
 //  Service Worker - تطبيق بيان المحاسبي (Bayan POS Pro)
-//  النسخة الموحدة الرسمية: v6.0.12 (مخزني عرض وسحب + لوحة تحكم مستقلة 🚀)
+//  النسخة الموحدة الرسمية: v6.0.13 (مخزني عرض وسحب + لوحة تحكم مستقلة 🚀)
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-pro-v612';
+const CACHE_NAME = 'bayan-pos-pro-v613';
 const STATIC_CACHE = 'bayan-pos-pro-static-v612';
 const DYNAMIC_CACHE = 'bayan-pos-pro-dynamic-v612';
 
@@ -265,12 +265,21 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-
-    if (event.action === 'explore') {
-        event.waitUntil(
-            clients.openWindow('./index.html')
-        );
-    }
+    const data = event.notification.data || {};
+    const targetUrl = data.url || './index.html';
+    event.waitUntil((async () => {
+        const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of all) {
+            if ('focus' in client) {
+                await client.focus();
+                if (data.appKey) {
+                    client.postMessage({ type: 'OPEN_WAREHOUSE_NOTIFICATIONS', appKey: data.appKey });
+                }
+                return;
+            }
+        }
+        if (clients.openWindow) await clients.openWindow(targetUrl);
+    })());
 });
 
 console.log('[SW] 📱 Service Worker محمّل - تطبيق المحاسبة اليومي');

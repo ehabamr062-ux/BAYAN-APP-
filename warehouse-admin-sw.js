@@ -1,7 +1,7 @@
 // ============================================================
 //  Bayan Warehouse Admin - Service Worker (v1.0.0)
 // ============================================================
-const CACHE_NAME = 'bayan-warehouse-admin-v107';
+const CACHE_NAME = 'bayan-warehouse-admin-v108';
 const ASSETS = [
     './warehouse-admin.html',
     './warehouse-admin-manifest.json',
@@ -70,4 +70,22 @@ self.addEventListener('fetch', (event) => {
             return cached || net;
         })
     );
+});
+
+// Warehouse notification click: focus the app and open the bell.
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const data = event.notification.data || {};
+    const targetUrl = data.url || './';
+    event.waitUntil((async () => {
+        const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of all) {
+            if ('focus' in client) {
+                await client.focus();
+                client.postMessage({ type: 'OPEN_WAREHOUSE_NOTIFICATIONS', appKey: data.appKey });
+                return;
+            }
+        }
+        if (clients.openWindow) await clients.openWindow(targetUrl);
+    })());
 });

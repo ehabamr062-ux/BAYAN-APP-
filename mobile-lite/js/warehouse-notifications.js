@@ -241,29 +241,76 @@
         if (inst && inst.client) inst.client.markAllNotificationsRead();
     }
 
+    // Android Chrome throws / silently drops `new Notification(...)`;
+    // registration.showNotification() is the supported path there and
+    // also shows while the tab is backgrounded. Fall back to the
+    // constructor only when there is no service worker.
+    async function showBrowserNotification(appKey, notification) {
+        var inst = instances[appKey];
+        if (!inst || !notification) return 'none';
+        if (typeof global.Notification === 'undefined' ||
+            global.Notification.permission !== 'granted') return 'none';
+        var options = {
+            body: notification.body || '',
+            icon: inst.iconUrl,
+            badge: inst.iconUrl,
+            tag: 'bayan-warehouse-' + notification.id,
+            dir: 'rtl',
+            lang: 'ar',
+            vibrate: [100, 50, 100],
+            data: { appKey: appKey, notificationId: notification.id,
+                url: (global.location && global.location.href) || './' }
+        };
+        try {
+            var nav = global.navigator;
+            if (nav && nav.serviceWorker) {
+                var reg = null;
+                if (global._mobileSWReg && global._mobileSWReg.showNotification) {
+                    reg = global._mobileSWReg;
+                } else if (nav.serviceWorker.getRegistration) {
+                    reg = await nav.serviceWorker.getRegistration();
+                }
+                if (!reg && nav.serviceWorker.ready) reg = await nav.serviceWorker.ready;
+                if (reg && reg.showNotification) {
+                    await reg.showNotification(notification.title, options);
+                    return 'service-worker';
+                }
+            }
+        } catch (e) { /* fall through to constructor */ }
+        try {
+            var browserNotification = new global.Notification(notification.title, options);
+            browserNotification.onclick = function () {
+                try { global.focus(); } catch (e) {}
+                open(appKey);
+                browserNotification.close();
+            };
+            return 'constructor';
+        } catch (e) { return 'failed'; }
+    }
+
     function handleIncoming(appKey, notification, state) {
         var inst = instances[appKey];
         if (!inst || !notification) return;
         if (state) inst.state = state;
         inst.toast('🔔 ' + notification.title, 'info');
         renderPanel(appKey);
-        if (typeof global.Notification !== 'undefined' && global.Notification.permission === 'granted') {
-            try {
-                var browserNotification = new global.Notification(notification.title, {
-                    body: notification.body || '',
-                    icon: inst.iconUrl,
-                    badge: inst.iconUrl,
-                    tag: 'bayan-warehouse-' + notification.id,
-                    dir: 'rtl',
-                    lang: 'ar'
-                });
-                browserNotification.onclick = function () {
-                    try { global.focus(); } catch (e) {}
-                    open(appKey);
-                    browserNotification.close();
-                };
-            } catch (e) {}
-        }
+        // Show the system notification even in the foreground (same
+        // behaviour as before): Amr expects to see it pop up; the bell
+        // keeps it either way. Closed-app delivery still needs a push
+        // server, which is not deployed yet.
+        showBrowserNotification(appKey, notification);
+    }
+
+    // Notification click (via service worker) focuses the app and asks
+    // us to open the bell panel.
+    if (typeof global.navigator !== 'undefined' && global.navigator.serviceWorker &&
+        global.navigator.serviceWorker.addEventListener) {
+        global.navigator.serviceWorker.addEventListener('message', function (ev) {
+            var d = ev && ev.data;
+            if (d && d.type === 'OPEN_WAREHOUSE_NOTIFICATIONS' && instances[d.appKey]) {
+                open(d.appKey);
+            }
+        });
     }
 
     global.BayanWarehouseNotificationsUI = {
@@ -277,6 +324,7 @@
         markRead: markRead,
         markAllRead: markAllRead,
         handleIncoming: handleIncoming,
+        showBrowserNotification: showBrowserNotification,
         permissionState: permissionState
     };
 })(typeof window !== 'undefined' ? window : globalThis);

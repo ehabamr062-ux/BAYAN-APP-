@@ -1,9 +1,9 @@
 // ============================================================
-//  Bayan Mobile Lite - Ultra-Fast Service Worker (v1.0.15)
+//  Bayan Mobile Lite - Ultra-Fast Service Worker (v1.0.16)
 //  Auto-Update & Resilient Cloud Sync Engine + «مخزني» 🚀
 // ============================================================
 
-const CACHE_NAME = 'bayan-mobile-lite-v114';
+const CACHE_NAME = 'bayan-mobile-lite-v115';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
@@ -133,4 +133,22 @@ self.addEventListener('message', (event) => {
     if (event.data && event.data.type === 'SKIP_WAITING') {
         self.skipWaiting();
     }
+});
+
+// Warehouse notification click: focus the app and open the bell.
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const data = event.notification.data || {};
+    const targetUrl = data.url || './';
+    event.waitUntil((async () => {
+        const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of all) {
+            if ('focus' in client) {
+                await client.focus();
+                client.postMessage({ type: 'OPEN_WAREHOUSE_NOTIFICATIONS', appKey: data.appKey });
+                return;
+            }
+        }
+        if (clients.openWindow) await clients.openWindow(targetUrl);
+    })());
 });

@@ -273,7 +273,26 @@ function createDevice(name, role, db, received) {
     assert.strictEqual(browserShown[0].opts.dir, 'rtl');
     console.log('ok - bell badge, explicit permission button, browser notification with logo');
 
-    console.log('\n7 warehouse notification tests passed');
+    // Android path: service worker showNotification must be preferred
+    // over the Notification constructor (which Android Chrome drops).
+    const swShown = [];
+    uiSandbox.navigator = { serviceWorker: {
+        addEventListener() {},
+        getRegistration: async () => ({
+            showNotification: async (title, opts) => { swShown.push({ title, opts }); }
+        })
+    } };
+    const via = await uiSandbox.BayanWarehouseNotificationsUI.showBrowserNotification('mobile', {
+        id: 'n2', title: 'رسالة من صاحب المحل', body: 'تجربة', type: 'owner_message'
+    });
+    assert.strictEqual(via, 'service-worker');
+    assert.strictEqual(swShown.length, 1);
+    assert.strictEqual(swShown[0].opts.icon, 'icons/icon-192x192.png');
+    assert.strictEqual(swShown[0].opts.data.appKey, 'mobile');
+    assert.strictEqual(browserShown.length, 1, 'constructor must not be used when SW exists');
+    console.log('ok - service worker showNotification preferred (Android path)');
+
+    console.log('\n8 warehouse notification tests passed');
 })().catch((err) => {
     console.error(err);
     process.exit(1);
