@@ -1,11 +1,11 @@
 // ============================================================
 //  Service Worker - تطبيق بيان المحاسبي (Bayan POS Pro)
-//  النسخة الموحدة الرسمية: v6.0.13 (مخزني عرض وسحب + لوحة تحكم مستقلة 🚀)
+//  النسخة الموحدة الرسمية: v6.0.14 (مخزني عرض وسحب + لوحة تحكم مستقلة 🚀)
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-pro-v613';
-const STATIC_CACHE = 'bayan-pos-pro-static-v612';
-const DYNAMIC_CACHE = 'bayan-pos-pro-dynamic-v612';
+const CACHE_NAME = 'bayan-pos-pro-v614';
+const STATIC_CACHE = 'bayan-pos-pro-static-v614';
+const DYNAMIC_CACHE = 'bayan-pos-pro-dynamic-v614';
 
 // الملفات الأساسية التي يجب تخزينها مسبقاً
 const STATIC_FILES = [

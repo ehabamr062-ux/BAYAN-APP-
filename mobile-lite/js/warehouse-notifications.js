@@ -66,6 +66,8 @@
             '.wh-notif-item-title{font-size:15px;font-weight:900;line-height:1.7}',
             '.wh-notif-item-body{font-size:13.5px;line-height:1.8;color:#334155;white-space:pre-wrap;word-break:break-word}',
             '.wh-notif-meta{font-size:12px;color:#64748b;margin-top:6px;line-height:1.7}',
+            '.wh-notif-test{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;border-radius:12px;padding:10px 12px;margin-bottom:10px;font-weight:800;line-height:1.7}',
+            '.wh-notif-test-result{width:100%;font-size:13px}',
             '.wh-notif-empty{text-align:center;padding:28px 14px;color:#64748b;font-weight:800;line-height:1.9}',
             'body.dark .wh-notif-bell,html.dark .wh-notif-bell{background:#1e293b;color:#f8fafc;border-color:#475569}',
             'body.dark .wh-notif-panel,html.dark .wh-notif-panel{background:#111827;color:#f8fafc;border-color:#334155}',
@@ -167,7 +169,12 @@
             esc(appKey) + '\')">✕ إغلاق</button></div>' +
             '<div class="wh-notif-limit">الإشعارات دي بتوصل لحظياً والبرنامج مفتوح أو في الخلفية، وبتفضل محفوظة هنا في الجرس. ' +
             'الإشعار والتطبيق مقفول خالص والإشعار اليومي المجدول لسه محتاجين سيرفر إشعارات خارجي ما اتنشرش.</div>' +
-            permissionHtml(appKey);
+            permissionHtml(appKey) +
+            '<div class="wh-notif-test"><span>جرّب إشعار النظام على الجهاز ده دلوقتي</span>' +
+            '<button type="button" class="wh-notif-btn" onclick="window.BayanWarehouseNotificationsUI.testNotification(\'' +
+            esc(appKey) + '\')">🔔 تجربة إشعار</button>' +
+            (inst.lastTestResult ? '<div class="wh-notif-test-result">' + esc(inst.lastTestResult) + '</div>' : '') +
+            '</div>';
         if (unread > 0) {
             html += '<div style="margin-bottom:10px;text-align:left">' +
                 '<button type="button" class="wh-notif-btn secondary" ' +
@@ -242,25 +249,36 @@
     }
 
     // Android Chrome throws / silently drops `new Notification(...)`;
-    // registration.showNotification() is the supported path there and
-    // also shows while the tab is backgrounded. Fall back to the
-    // constructor only when there is no service worker.
+    // registration.showNotification() is the supported path there.
+    // Options are kept to the minimum Android accepts (body/icon/tag/
+    // data): badge/vibrate/dir/lang were dropped because a rejected
+    // option makes the whole call fail silently. The icon is resolved
+    // to an absolute URL against the page. Errors are never swallowed:
+    // they are logged and returned so the test button can show them.
+    function absoluteIconUrl(inst) {
+        try {
+            var base = (global.location && global.location.href) || '';
+            return new URL(inst.iconUrl, base).href;
+        } catch (e) { return inst.iconUrl; }
+    }
+
     async function showBrowserNotification(appKey, notification) {
         var inst = instances[appKey];
-        if (!inst || !notification) return 'none';
-        if (typeof global.Notification === 'undefined' ||
-            global.Notification.permission !== 'granted') return 'none';
+        if (!inst || !notification) return { ok: false, via: 'none', error: 'مفيش جهاز أو إشعار' };
+        if (typeof global.Notification === 'undefined') {
+            return { ok: false, via: 'none', error: 'المتصفح مش بيدعم الإشعارات' };
+        }
+        if (global.Notification.permission !== 'granted') {
+            return { ok: false, via: 'none', error: 'إذن الإشعارات مش مفعّل (' + global.Notification.permission + ')' };
+        }
         var options = {
             body: notification.body || '',
-            icon: inst.iconUrl,
-            badge: inst.iconUrl,
+            icon: absoluteIconUrl(inst),
             tag: 'bayan-warehouse-' + notification.id,
-            dir: 'rtl',
-            lang: 'ar',
-            vibrate: [100, 50, 100],
             data: { appKey: appKey, notificationId: notification.id,
                 url: (global.location && global.location.href) || './' }
         };
+        var errors = [];
         try {
             var nav = global.navigator;
             if (nav && nav.serviceWorker) {
@@ -273,10 +291,16 @@
                 if (!reg && nav.serviceWorker.ready) reg = await nav.serviceWorker.ready;
                 if (reg && reg.showNotification) {
                     await reg.showNotification(notification.title, options);
-                    return 'service-worker';
+                    return { ok: true, via: 'service-worker' };
                 }
+                errors.push('خدمة الخلفية مش جاهزة على الجهاز ده');
+            } else {
+                errors.push('المتصفح مش بيدعم خدمة الخلفية');
             }
-        } catch (e) { /* fall through to constructor */ }
+        } catch (e) {
+            errors.push('خدمة الخلفية رفضت الإشعار: ' + (e && e.message ? e.message : e));
+            if (typeof console !== 'undefined') console.error('[WarehouseNotifications] showNotification failed:', e);
+        }
         try {
             var browserNotification = new global.Notification(notification.title, options);
             browserNotification.onclick = function () {
@@ -284,8 +308,33 @@
                 open(appKey);
                 browserNotification.close();
             };
-            return 'constructor';
-        } catch (e) { return 'failed'; }
+            return { ok: true, via: 'constructor' };
+        } catch (e) {
+            errors.push('الطريقة البديلة رفضت الإشعار: ' + (e && e.message ? e.message : e));
+            if (typeof console !== 'undefined') console.error('[WarehouseNotifications] Notification constructor failed:', e);
+            return { ok: false, via: 'failed', error: errors.join(' — ') };
+        }
+    }
+
+    // Test button: shows a system notification on THIS device right now
+    // and reports plainly whether it worked, so a display problem is
+    // told apart from a delivery problem.
+    async function testNotification(appKey) {
+        var inst = instances[appKey];
+        if (!inst) return null;
+        inst.lastTestResult = '⏳ بنجرّب دلوقتي...';
+        renderPanel(appKey);
+        var result = await showBrowserNotification(appKey, {
+            id: 'test-' + Date.now(),
+            title: 'تجربة إشعار بيان 🔔',
+            body: 'لو شفت الإشعار ده على شاشة الجهاز يبقى عرض الإشعارات شغال'
+        });
+        inst.lastTestResult = result.ok
+            ? '✅ نجحت التجربة: الإشعار اتبعت لشاشة الجهاز. لو ما شفتوش، بص في ستارة الإشعارات فوق.'
+            : '❌ فشلت التجربة: ' + result.error;
+        inst.toast(inst.lastTestResult, result.ok ? 'success' : 'error');
+        renderPanel(appKey);
+        return result;
     }
 
     function handleIncoming(appKey, notification, state) {
@@ -325,6 +374,7 @@
         markAllRead: markAllRead,
         handleIncoming: handleIncoming,
         showBrowserNotification: showBrowserNotification,
+        testNotification: testNotification,
         permissionState: permissionState
     };
 })(typeof window !== 'undefined' ? window : globalThis);

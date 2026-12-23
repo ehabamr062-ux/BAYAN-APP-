@@ -269,8 +269,9 @@ function createDevice(name, role, db, received) {
         id: 'n1', title: 'منتج جديد في المخزن: سكر', body: 'اتضاف صنف جديد', type: 'new_product'
     }, { deviceStatus: 'approved', notifications: [], unreadNotificationCount: 1 });
     assert.strictEqual(browserShown.length, 1);
-    assert.strictEqual(browserShown[0].opts.icon, 'icons/icon-192x192.png');
-    assert.strictEqual(browserShown[0].opts.dir, 'rtl');
+    assert.ok(browserShown[0].opts.icon.endsWith('icons/icon-192x192.png'));
+    assert.strictEqual(browserShown[0].opts.badge, undefined, 'minimal options only');
+    assert.strictEqual(browserShown[0].opts.vibrate, undefined, 'minimal options only');
     console.log('ok - bell badge, explicit permission button, browser notification with logo');
 
     // Android path: service worker showNotification must be preferred
@@ -285,14 +286,32 @@ function createDevice(name, role, db, received) {
     const via = await uiSandbox.BayanWarehouseNotificationsUI.showBrowserNotification('mobile', {
         id: 'n2', title: 'رسالة من صاحب المحل', body: 'تجربة', type: 'owner_message'
     });
-    assert.strictEqual(via, 'service-worker');
+    assert.strictEqual(via.ok, true);
+    assert.strictEqual(via.via, 'service-worker');
     assert.strictEqual(swShown.length, 1);
-    assert.strictEqual(swShown[0].opts.icon, 'icons/icon-192x192.png');
+    assert.ok(swShown[0].opts.icon.endsWith('icons/icon-192x192.png'));
     assert.strictEqual(swShown[0].opts.data.appKey, 'mobile');
     assert.strictEqual(browserShown.length, 1, 'constructor must not be used when SW exists');
     console.log('ok - service worker showNotification preferred (Android path)');
 
-    console.log('\n8 warehouse notification tests passed');
+    // Test button path + errors are surfaced, never swallowed.
+    const testResult = await uiSandbox.BayanWarehouseNotificationsUI.testNotification('mobile');
+    assert.strictEqual(testResult.ok, true);
+    assert.strictEqual(swShown.length, 2, 'test button shows a system notification on this device');
+    uiSandbox.navigator = { serviceWorker: {
+        addEventListener() {},
+        getRegistration: async () => ({
+            showNotification: async () => { throw new Error('SW rejected'); }
+        })
+    } };
+    uiSandbox.Notification = function () { throw new Error('constructor rejected'); };
+    uiSandbox.Notification.permission = 'granted';
+    const failed = await uiSandbox.BayanWarehouseNotificationsUI.testNotification('mobile');
+    assert.strictEqual(failed.ok, false);
+    assert.ok(failed.error.includes('SW rejected'), 'failure reason must be reported, not swallowed');
+    console.log('ok - test notification button and surfaced errors');
+
+    console.log('\n9 warehouse notification tests passed');
 })().catch((err) => {
     console.error(err);
     process.exit(1);
