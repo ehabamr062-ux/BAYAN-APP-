@@ -1933,9 +1933,10 @@ function showToast(message, type = 'info') {
     toast.textContent = message;
     toast.className = 'mobile-toast show';
 
-    setTimeout(() => {
+    clearTimeout(toast._hideTimer);
+    toast._hideTimer = setTimeout(() => {
         toast.classList.remove('show');
-    }, 2500);
+    }, Math.min(8000, Math.max(2500, message.length * 70)));
 }
 
 function setupEventListeners() {

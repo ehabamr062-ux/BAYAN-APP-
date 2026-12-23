@@ -311,7 +311,23 @@ function createDevice(name, role, db, received) {
     assert.ok(failed.error.includes('SW rejected'), 'failure reason must be reported, not swallowed');
     console.log('ok - test notification button and surfaced errors');
 
-    console.log('\n9 warehouse notification tests passed');
+    // Mobile readability: full text wraps, nothing is clipped.
+    const notifSrc = fs.readFileSync(path.join(__dirname, '../js/warehouse-notifications.js'), 'utf8');
+    assert.ok(notifSrc.includes('.wh-notif-item-title{display:block'), 'title on its own line');
+    assert.ok(notifSrc.includes('.wh-notif-item-body{display:block'), 'body on its own line');
+    assert.ok(notifSrc.includes('overflow-wrap:anywhere'), 'long words wrap instead of clipping');
+    assert.ok(!notifSrc.includes('text-overflow:ellipsis'), 'no ellipsis truncation');
+    assert.ok(!notifSrc.includes('line-clamp'), 'no line clamping');
+    assert.ok(notifSrc.includes('@media (max-width:560px)'), 'mobile panel layout');
+    assert.ok(notifSrc.includes('body.dark .wh-notif-limit'), 'dark-mode readable boxes');
+    const toastCss = fs.readFileSync(path.join(__dirname, '../css/mobile-style.css'), 'utf8');
+    const toastBlock = toastCss.slice(toastCss.indexOf('.mobile-toast {'), toastCss.indexOf('.mobile-toast.show'));
+    assert.ok(toastBlock.includes('white-space: pre-wrap'), 'toast wraps full text');
+    assert.ok(toastBlock.includes('max-width: calc(100vw - 32px)'), 'toast fits the phone width');
+    assert.ok(!toastBlock.includes('nowrap'), 'toast never forces one clipped line');
+    console.log('ok - notification list and toast wrap full text on mobile, light and dark');
+
+    console.log('\n10 warehouse notification tests passed');
 })().catch((err) => {
     console.error(err);
     process.exit(1);

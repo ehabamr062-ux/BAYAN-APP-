@@ -113,6 +113,9 @@
         var unsubOwnDevice = null;
         var unsubNotifications = null;
         var heartbeatTimer = null;
+        var settingsDevicesSerial = '';
+        var settingsRetryTimer = null;
+        var settingsRetryCount = 0;
         var warehouseSettings = core.normalizeWarehouseSettings(null);
         var devicesMap = {};
         var currentDevice = null;
@@ -465,17 +468,63 @@
             if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
         }
 
+        function relevantDeviceKey(d) {
+            if (!d) return '';
+            var p = core.sanitizeDevicePermissions(d.permissions);
+            return [d.id, d.name, d.appType, d.status, p.viewCostValue, p.withdraw,
+                core.isDeviceOnline(d) ? 'online' : 'offline'].join('|');
+        }
+
+        function detachSettingsAndDevices() {
+            if (unsubSettings) { try { unsubSettings(); } catch (e) {} unsubSettings = null; }
+            if (unsubDevices) { try { unsubDevices(); } catch (e) {} unsubDevices = null; }
+            if (unsubOwnDevice) { try { unsubOwnDevice(); } catch (e) {} unsubOwnDevice = null; }
+            if (settingsRetryTimer) { clearTimeout(settingsRetryTimer); settingsRetryTimer = null; }
+            settingsDevicesSerial = '';
+        }
+
+        // Live listeners for the owner privacy switch + this device's
+        // permissions. A listener error used to be swallowed with an
+        // empty callback and start() then refused to re-attach, so a
+        // dead listener meant cost-value changes only appeared after
+        // closing/reopening the app. Now errors schedule a re-attach
+        // with backoff, and refreshSettingsAndDevice() re-reads both
+        // docs whenever the app returns to the foreground/online.
         function attachSettingsAndDevices(serial) {
             var db = typeof getDb === 'function' ? getDb() : null;
-            if (!db) return;
+            if (!db || !serial) return;
+            if (settingsDevicesSerial === serial && unsubSettings &&
+                (unsubDevices || unsubOwnDevice)) return;
+            detachSettingsAndDevices();
+            settingsDevicesSerial = serial;
             var userRef = db.collection('users').doc(serial);
+            function onListenerError(err) {
+                console.warn('[WarehouseSync] Settings/device listener error:', err);
+                if (serial !== activeSerial) return;
+                detachSettingsAndDevices();
+                settingsRetryCount++;
+                var delay = Math.min(30000, 1000 * Math.pow(2, Math.min(settingsRetryCount, 5)));
+                settingsRetryTimer = setTimeout(function () {
+                    settingsRetryTimer = null;
+                    if (serial === activeSerial) {
+                        attachSettingsAndDevices(serial);
+                        refreshSettingsAndDevice(serial);
+                    }
+                }, delay);
+                if (settingsRetryTimer && typeof settingsRetryTimer.unref === 'function') {
+                    settingsRetryTimer.unref();
+                }
+            }
             var settingsRef = userRef.collection('warehouse_settings').doc('config');
             if (typeof settingsRef.onSnapshot === 'function') {
                 unsubSettings = settingsRef.onSnapshot(function (snap) {
-                    warehouseSettings = core.normalizeWarehouseSettings(
+                    settingsRetryCount = 0;
+                    var next = core.normalizeWarehouseSettings(
                         snap && snap.exists ? snap.data() : null);
-                    emitState();
-                }, function () {});
+                    var changed = next.showCostValue !== warehouseSettings.showCostValue;
+                    warehouseSettings = next;
+                    if (changed) emitState();
+                }, onListenerError);
             }
             if (role === 'admin') {
                 unsubDevices = userRef.collection('warehouse_devices').onSnapshot(function (snap) {
@@ -484,19 +533,70 @@
                         var d = core.sanitizeWarehouseDevice(Object.assign({}, doc.data() || {}, { id: doc.id }));
                         next[d.id] = d;
                     });
+                    // Heartbeats rewrite lastSeenAt every 45s per device;
+                    // re-rendering the whole admin shell for that alone
+                    // could eat a checkbox tap. Only emit on real changes.
+                    var before = Object.keys(devicesMap).sort().map(function (k) {
+                        return relevantDeviceKey(devicesMap[k]);
+                    }).join(';');
+                    var after = Object.keys(next).sort().map(function (k) {
+                        return relevantDeviceKey(next[k]);
+                    }).join(';');
                     devicesMap = next;
                     if (currentDevice && next[currentDevice.id]) currentDevice = next[currentDevice.id];
-                    emitState();
-                }, function () {});
+                    if (before !== after) emitState();
+                }, onListenerError);
             } else {
                 var ownRef = userRef.collection('warehouse_devices').doc(localDeviceId());
                 if (typeof ownRef.onSnapshot === 'function') {
                     unsubOwnDevice = ownRef.onSnapshot(function (snap) {
                         if (snap && snap.exists) {
-                            applyCurrentDevice(Object.assign({}, snap.data() || {}, { id: snap.id || localDeviceId() }), serial);
+                            var next = core.sanitizeWarehouseDevice(
+                                Object.assign({}, snap.data() || {}, { id: snap.id || localDeviceId() }));
+                            if (relevantDeviceKey(next) !== relevantDeviceKey(currentDevice)) {
+                                applyCurrentDevice(next, serial);
+                            } else {
+                                currentDevice = next;
+                                devicesMap[next.id] = next;
+                                cacheCurrentDevice(serial);
+                            }
                         }
-                    }, function () {});
+                    }, onListenerError);
                 }
+            }
+        }
+
+        // One-shot re-read of the privacy switch + own device doc.
+        // Runs on foreground/online/start so a change made while this
+        // device was backgrounded (Android freezes listeners) shows
+        // immediately on return, without closing/reopening the app.
+        async function refreshSettingsAndDevice(serial) {
+            serial = serial || activeSerial;
+            var db = typeof getDb === 'function' ? getDb() : null;
+            if (!db || !serial || serial !== activeSerial) return;
+            var userRef = db.collection('users').doc(serial);
+            try {
+                var snap = await userRef.collection('warehouse_settings').doc('config').get();
+                var next = core.normalizeWarehouseSettings(
+                    snap && snap.exists ? snap.data() : null);
+                if (next.showCostValue !== warehouseSettings.showCostValue) {
+                    warehouseSettings = next;
+                    emitState();
+                } else {
+                    warehouseSettings = next;
+                }
+            } catch (e) {}
+            if (role !== 'admin') {
+                try {
+                    var own = await userRef.collection('warehouse_devices').doc(localDeviceId()).get();
+                    if (own && own.exists) {
+                        var device = core.sanitizeWarehouseDevice(
+                            Object.assign({}, own.data() || {}, { id: own.id || localDeviceId() }));
+                        if (relevantDeviceKey(device) !== relevantDeviceKey(currentDevice)) {
+                            applyCurrentDevice(device, serial);
+                        }
+                    }
+                } catch (e) {}
             }
         }
 
@@ -775,9 +875,7 @@
 
         function stop() {
             detachDataListeners();
-            if (unsubSettings) { try { unsubSettings(); } catch (e) {} unsubSettings = null; }
-            if (unsubDevices) { try { unsubDevices(); } catch (e) {} unsubDevices = null; }
-            if (unsubOwnDevice) { try { unsubOwnDevice(); } catch (e) {} unsubOwnDevice = null; }
+            detachSettingsAndDevices();
             stopHeartbeat();
             isConnected = false;
         }
@@ -900,7 +998,9 @@
                 return;
             }
 
-            if (activeSerial === serial && (unsubSettings || unsubOwnDevice || unsubDevices)) {
+            if (activeSerial === serial && settingsDevicesSerial === serial) {
+                attachSettingsAndDevices(serial);
+                refreshSettingsAndDevice(serial);
                 flushQueue();
                 emitState();
                 return;
@@ -938,9 +1038,27 @@
             if (!listenersAttached && typeof window !== 'undefined') {
                 listenersAttached = true;
                 window.addEventListener('online', function () {
-                    if (activeSerial) registerDevice(activeSerial);
+                    if (activeSerial) {
+                        attachSettingsAndDevices(activeSerial);
+                        refreshSettingsAndDevice(activeSerial);
+                        registerDevice(activeSerial);
+                    }
                     flushQueue();
                 });
+                window.addEventListener('focus', function () {
+                    if (activeSerial) {
+                        attachSettingsAndDevices(activeSerial);
+                        refreshSettingsAndDevice(activeSerial);
+                    }
+                });
+                if (typeof document !== 'undefined' && document.addEventListener) {
+                    document.addEventListener('visibilitychange', function () {
+                        if (!document.hidden && activeSerial) {
+                            attachSettingsAndDevices(activeSerial);
+                            refreshSettingsAndDevice(activeSerial);
+                        }
+                    });
+                }
                 window.addEventListener('offline', function () {
                     emitState();
                 });
@@ -1624,6 +1742,7 @@
             getLastActor: getLastActor,
             setDeviceName: setDeviceName,
             setShowCostValue: setShowCostValue,
+            refreshSettingsAndDevice: refreshSettingsAndDevice,
             setDeviceStatus: setDeviceStatus,
             setDevicePermissions: setDevicePermissions,
             sendNotification: sendNotification,

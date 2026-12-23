@@ -98,12 +98,14 @@
             deviceTag: 'mobile-lite',
             role: 'withdraw_only',
             onStateChange: function (state) {
+                var costFlipped = !uiState.syncState ||
+                    uiState.syncState.canViewCostValue !== state.canViewCostValue;
                 uiState.syncState = state;
                 updateAppDeviceGate(state);
                 if (global.BayanWarehouseNotificationsUI) {
                     global.BayanWarehouseNotificationsUI.update('mobile', state);
                 }
-                if (uiState.activeMainTab === 'warehouse') {
+                if (uiState.activeMainTab === 'warehouse' || costFlipped) {
                     renderWarehouseView();
                 }
                 updateWarehouseNavBadge();

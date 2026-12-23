@@ -1,7 +1,7 @@
 // ============================================================
-//  Bayan Warehouse Admin - Service Worker (v1.0.12)
+//  Bayan Warehouse Admin - Service Worker (v1.0.13)
 // ============================================================
-const CACHE_NAME = 'bayan-warehouse-admin-v112';
+const CACHE_NAME = 'bayan-warehouse-admin-v113';
 const ASSETS = [
     './warehouse-admin.html',
     './warehouse-admin-manifest.json',

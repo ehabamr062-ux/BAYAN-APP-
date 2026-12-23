@@ -402,7 +402,33 @@ function createDeviceSandbox(name, role, sharedDb) {
     assert.ok(desktop.client.getState().items.length > 0);
     console.log('ok - withdraw permission and device reject/approve are enforced');
 
-    console.log('\n12 three-app warehouse integration tests passed');
+    // 13. Cost-value switch stays live: a settings/device change made
+    // while a device was backgrounded is picked up by the foreground
+    // refresh, and heartbeat-only writes do not re-emit state.
+    await admin.client.setShowCostValue(false);
+    await tick();
+    assert.strictEqual(phone.client.getState().canViewCostValue, false);
+    // Simulate the phone missing the live event: flip the doc directly
+    // in the store without notifying listeners, then foreground-refresh.
+    const settingsPath = 'users/TEST-SERIAL-99/warehouse_settings/config';
+    sharedDb._store.set(settingsPath, Object.assign({}, sharedDb._store.get(settingsPath), { showCostValue: true }));
+    assert.strictEqual(phone.client.getState().canViewCostValue, false, 'stale until refresh');
+    await phone.client.refreshSettingsAndDevice();
+    assert.strictEqual(phone.client.getState().canViewCostValue, true, 'foreground refresh applies the switch immediately');
+    const phoneId = admin.client.getState().devices.find((d) => d.appType === 'mobile').id;
+    const devicePath = 'users/TEST-SERIAL-99/warehouse_devices/' + phoneId;
+    const devDoc = sharedDb._store.get(devicePath);
+    sharedDb._store.set(devicePath, Object.assign({}, devDoc, {
+        permissions: Object.assign({}, devDoc.permissions, { viewCostValue: false })
+    }));
+    await phone.client.refreshSettingsAndDevice();
+    assert.strictEqual(phone.client.getState().canViewCostValue, false, 'per-device permission refresh applies immediately');
+    await admin.client.setDevicePermissions(phoneId, { viewCostValue: true });
+    await tick();
+    assert.strictEqual(phone.client.getState().canViewCostValue, true);
+    console.log('ok - cost-value switch and per-device permission refresh live on foreground return');
+
+    console.log('\n13 three-app warehouse integration tests passed');
 })().catch((err) => {
     console.error(err);
     process.exit(1);

@@ -90,12 +90,14 @@
             deviceTag: 'desktop',
             role: 'withdraw_only',
             onStateChange: function (st) {
+                var costFlipped = !state.syncState ||
+                    state.syncState.canViewCostValue !== st.canViewCostValue;
                 state.syncState = st;
                 updateAppDeviceGate(st);
                 if (global.BayanWarehouseNotificationsUI) {
                     global.BayanWarehouseNotificationsUI.update('desktop', st);
                 }
-                if (state.isOpen) render();
+                if (state.isOpen || costFlipped) render(true);
                 updateHeaderButtonBadge();
             },
             onSyncStatus: function (syncStatus) {
@@ -223,8 +225,9 @@
         render();
     }
 
-    function render() {
-        if (!state.isOpen || !core()) return;
+    function render(force) {
+        if ((!state.isOpen && !force) || !core()) return;
+        if (!document.getElementById('dwh-body')) return;
         var serial = localStorage.getItem('app_auth_serial') || '-';
         var serialPill = document.getElementById('dwh-serial-pill');
         if (serialPill) serialPill.textContent = '🔑 السيريال: ' + serial;
