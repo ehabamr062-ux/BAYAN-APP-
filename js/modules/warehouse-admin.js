@@ -6,7 +6,7 @@
 (function (global) {
     'use strict';
 
-    var ADMIN_VERSION = '1.0.6';
+    var ADMIN_VERSION = '1.0.7';
     var UNITS = ['قطعة', 'كرتونة', 'كيس', 'علبة', 'زجاجة', 'كيلو', 'لتر', 'دستة', 'باكو', 'شوال'];
     var LS_SERIAL_KEY = 'bayan_wh_admin_serial_v1';
     var LS_PIN_HASH_PREFIX = 'bayan_wh_admin_pin_hash_';
@@ -51,6 +51,10 @@
         logQuery: '',
         editingItemId: null,
         flashKey: '',
+        notificationTitle: '',
+        notificationBody: '',
+        notificationType: 'owner_message',
+        notificationSending: false,
         draftPhotoData: '',
         moveItemId: null,
         moveType: 'in', // 'in' | 'adjust'
@@ -295,6 +299,7 @@
 
     function lockAdmin() {
         state.unlocked = false;
+        if (global.BayanWarehouseNotificationsUI) global.BayanWarehouseNotificationsUI.close('admin');
         if (syncClient) syncClient.stop();
 
         var shell = document.getElementById('wa-app-shell');
@@ -324,7 +329,15 @@
             onStateChange: function (st) {
                 state.syncState = st;
                 checkLowStockAlerts(st);
+                if (global.BayanWarehouseNotificationsUI) {
+                    global.BayanWarehouseNotificationsUI.update('admin', st);
+                }
                 if (state.unlocked) renderAdminShell();
+            },
+            onNotification: function (notification, st) {
+                if (global.BayanWarehouseNotificationsUI) {
+                    global.BayanWarehouseNotificationsUI.handleIncoming('admin', notification, st);
+                }
             },
             onSyncStatus: function (syncStatus) {
                 state.syncState.syncStatus = syncStatus;
@@ -341,6 +354,13 @@
         });
         if (global.BayanWarehousePhotos) {
             global.BayanWarehousePhotos.attach('admin', syncClient, showToast, renderAdminShell);
+        }
+        if (global.BayanWarehouseNotificationsUI) {
+            global.BayanWarehouseNotificationsUI.attach('admin', syncClient, {
+                iconUrl: 'icons/icon-192x192.png',
+                toast: showToast,
+                state: state.syncState
+            });
         }
         return syncClient;
     }
@@ -371,6 +391,8 @@
             '    </div>' +
             '  </div>' +
             '  <div class="wa-header-actions">' +
+            (global.BayanWarehouseNotificationsUI
+                ? global.BayanWarehouseNotificationsUI.renderBell('admin', st) : '') +
             '    <button type="button" class="wa-btn primary" onclick="window.BayanWarehouseAdmin.openItemModal(null)"><i class="fa-solid fa-plus"></i> صنف جديد</button>' +
             '    <button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.openChangePinModal()"><i class="fa-solid fa-key"></i> تغيير PIN</button>' +
             '    <button type="button" class="wa-btn danger" onclick="window.BayanWarehouseAdmin.lockAdmin()"><i class="fa-solid fa-lock"></i> قفل</button>' +
@@ -395,6 +417,7 @@
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'photos' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'photos\')"><i class="fa-solid fa-images"></i><span>الصور</span></button>' +
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'quick' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'quick\')"><i class="fa-solid fa-bolt"></i><span>إضافة سريعة</span></button>' +
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'devices' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'devices\')"><i class="fa-solid fa-mobile-screen"></i><span>الأجهزة المتصلة' + ((st.devices || []).filter(function (d) { return d.status === 'pending'; }).length ? ' (' + (st.devices || []).filter(function (d) { return d.status === 'pending'; }).length + ' مستني موافقة)' : '') + '</span></button>' +
+            '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'notifications' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'notifications\')"><i class="fa-solid fa-bell"></i><span>إرسال إشعار' + (st.unreadNotificationCount ? ' (' + st.unreadNotificationCount + ' جديد)' : '') + '</span></button>' +
             '</div>';
 
         if (state.activeTab === 'items') {
@@ -405,6 +428,8 @@
             html += renderQuickTab();
         } else if (state.activeTab === 'devices') {
             html += renderDevicesTab(st);
+        } else if (state.activeTab === 'notifications') {
+            html += renderNotificationsTab(st);
         } else if (state.activeTab === 'photos') {
             initAdminSyncClient().ensurePhotos();
             html += global.BayanWarehousePhotos
@@ -551,6 +576,76 @@
             html += '</div>';
         });
         return html + '</div>';
+    }
+
+    function renderNotificationsTab(st) {
+        var approvedCount = (st.devices || []).filter(function (d) {
+            return d.status === 'approved' && d.appType !== 'admin';
+        }).length;
+        var html = '<div class="wa-card"><div class="wa-card-title"><span>🔔 إرسال إشعار لكل الأجهزة المقبولة</span>' +
+            '<span style="font-size:12px;">أجهزة مقبولة غير اللوحة: ' + approvedCount + '</span></div>' +
+            '<div style="background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:12px;padding:10px 12px;line-height:1.9;font-weight:700;margin-bottom:12px;">' +
+            'الإشعار هيوصل لحظياً للأجهزة المقبولة وهي فاتحة البرنامج أو سايباه في الخلفية، وهيظهر في الجرس جوه البرنامج وإشعار متصفح باللوجو لو الإذن مفعّل. ' +
+            'الجهاز المستني أو الموقوف مش هيستقبل، وجهاز اللوحة اللي بعت مش هيستقبل إشعاره هو. ' +
+            'الإشعار والتطبيق مقفول خالص والإشعار اليومي المجدول لسه محتاجين سيرفر إشعارات خارجي ما اتنشرش.</div>' +
+            '<div class="wa-field"><label>نوع الإشعار</label>' +
+            '<select id="wa-notif-type" class="wa-select" onchange="window.BayanWarehouseAdmin.onNotificationInput(\'type\', this.value)">' +
+            '<option value="owner_message"' + (state.notificationType === 'owner_message' ? ' selected' : '') + '>👑 رسالة من صاحب المحل</option>' +
+            '<option value="alert"' + (state.notificationType === 'alert' ? ' selected' : '') + '>⚠️ تنبيه</option>' +
+            '</select></div>' +
+            '<div class="wa-field"><label>عنوان الإشعار *</label>' +
+            '<input type="text" id="wa-notif-title" class="wa-input" maxlength="160" placeholder="مثال: وصلت بضاعة جديدة" value="' +
+            esc(state.notificationTitle) + '" oninput="window.BayanWarehouseAdmin.onNotificationInput(\'title\', this.value)"></div>' +
+            '<div class="wa-field"><label>نص الإشعار *</label>' +
+            '<textarea id="wa-notif-body" class="wa-input" rows="4" maxlength="1000" placeholder="اكتب الرسالة اللي عايزها توصل لكل الأجهزة المقبولة" ' +
+            'oninput="window.BayanWarehouseAdmin.onNotificationInput(\'body\', this.value)">' + esc(state.notificationBody) + '</textarea></div>' +
+            '<button type="button" class="wa-btn primary wa-btn-full" ' + (state.notificationSending ? 'disabled' : '') +
+            ' onclick="window.BayanWarehouseAdmin.submitNotification()">' +
+            (state.notificationSending ? '⏳ جاري الإرسال...' : '🔔 إرسال الإشعار دلوقتي') + '</button>' +
+            '<div style="line-height:1.9;margin-top:12px;font-weight:700;">كمان لما تضيف منتج جديد من اللوحة، هيتبعت تلقائياً إشعار «منتج جديد في المخزن: اسم الصنف».</div>' +
+            '</div>';
+        var list = st.notifications || [];
+        html += '<div class="wa-card"><div class="wa-card-title"><span>إشعارات وصلت للوحة دي</span>' +
+            '<span style="font-size:12px;">غير مقروء: ' + (st.unreadNotificationCount || 0) + '</span></div>';
+        if (!list.length) {
+            html += '<div class="wa-empty">مفيش إشعارات وصلت للوحة دي لسه — الإشعارات اللي تبعتها من هنا مش هتظهر عندك، هتوصل لباقي الأجهزة المقبولة</div>';
+        } else {
+            html += '<div class="wa-mov-list">' + list.map(function (n) {
+                return '<div class="wa-mov-row"><div class="wa-mov-top"><strong>' + esc(n.title) + '</strong>' +
+                    '<span class="wa-badge ' + (n.read ? 'ok' : 'low') + '">' + (n.read ? '✓ مقروء' : '● جديد') + '</span></div>' +
+                    '<div style="line-height:1.8;">' + esc(n.body) + '</div>' +
+                    '<div class="wa-mov-meta"><span>' + esc(core().notificationTypeLabel(n.type)) + '</span><span>' +
+                    esc(fmtDateTime(n.createdAt)) + '</span><span>من ' + esc(n.createdBy) + '</span></div></div>';
+            }).join('') + '</div>';
+        }
+        return html + '</div>';
+    }
+
+    function onNotificationInput(field, value) {
+        if (field === 'title') state.notificationTitle = value;
+        if (field === 'body') state.notificationBody = value;
+        if (field === 'type') state.notificationType = value === 'alert' ? 'alert' : 'owner_message';
+    }
+
+    async function submitNotification() {
+        if (state.notificationSending) return;
+        state.notificationSending = true;
+        renderAdminShell();
+        var res = await initAdminSyncClient().sendNotification({
+            title: state.notificationTitle,
+            body: state.notificationBody,
+            type: state.notificationType,
+            actor: 'صاحب المحل'
+        });
+        state.notificationSending = false;
+        if (res.ok) {
+            state.notificationTitle = '';
+            state.notificationBody = '';
+            showToast('✅ اتبعت الإشعار للأجهزة المقبولة المفتوحة أو اللي في الخلفية', 'success');
+        } else {
+            showToast('⚠️ ' + (res.message || 'تعذر إرسال الإشعار'), 'error');
+        }
+        renderAdminShell();
     }
 
     async function toggleCostValue() {
@@ -1456,6 +1551,8 @@
         enableLowStockAlerts: enableLowStockAlerts,
         toggleCostValue: toggleCostValue,
         setDeviceStatus: setDeviceStatus,
-        toggleDevicePermission: toggleDevicePermission
+        toggleDevicePermission: toggleDevicePermission,
+        onNotificationInput: onNotificationInput,
+        submitNotification: submitNotification
     };
 })(typeof window !== 'undefined' ? window : globalThis);

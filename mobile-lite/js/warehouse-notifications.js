@@ -1,0 +1,282 @@
+// Bayan Warehouse notifications UI — shared by admin, mobile lite & desktop.
+// Delivery today: in-app bell/list + browser Notification while the app is
+// open/backgrounded. Closed-app push and scheduled daily notifications need
+// an external push server that is not deployed yet; the UI says so plainly.
+(function (global) {
+    'use strict';
+
+    var instances = {};
+
+    function esc(s) {
+        return String(s === null || s === undefined ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function fmtDateTime(iso) {
+        if (!iso) return '';
+        try {
+            var d = new Date(iso);
+            return d.toLocaleDateString('ar-EG', { month: 'short', day: 'numeric' }) + ' • ' +
+                d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+        } catch (e) { return iso; }
+    }
+
+    function typeLabel(type) {
+        if (global.BayanWarehouseCore && global.BayanWarehouseCore.notificationTypeLabel) {
+            return global.BayanWarehouseCore.notificationTypeLabel(type);
+        }
+        if (type === 'new_product') return 'منتج جديد';
+        if (type === 'owner_message') return 'رسالة من صاحب المحل';
+        return 'تنبيه';
+    }
+
+    function typeIcon(type) {
+        if (type === 'new_product') return '📦';
+        if (type === 'owner_message') return '👑';
+        return '⚠️';
+    }
+
+    function ensureStyles() {
+        if (typeof document === 'undefined' || document.getElementById('wh-notif-styles')) return;
+        var style = document.createElement('style');
+        style.id = 'wh-notif-styles';
+        style.textContent = [
+            '.wh-notif-bell{position:relative;display:inline-flex;align-items:center;gap:6px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-family:inherit;font-size:13px;font-weight:900;padding:8px 11px;border-radius:999px;cursor:pointer;white-space:nowrap}',
+            '.wh-notif-bell:hover{border-color:#0f766e;color:#0f766e}',
+            '.wh-notif-badge{position:absolute;top:-7px;inset-inline-start:-7px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;font-weight:900;display:flex;align-items:center;justify-content:center;border:2px solid #fff}',
+            '.wh-notif-backdrop{position:fixed;inset:0;z-index:100001;background:rgba(15,23,42,.55);display:none;align-items:flex-start;justify-content:center;padding:18px 12px;direction:rtl}',
+            '.wh-notif-backdrop.open{display:flex}',
+            '.wh-notif-panel{width:min(560px,100%);max-height:calc(100vh - 36px);overflow:auto;background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:18px;box-shadow:0 24px 60px rgba(15,23,42,.28);padding:16px;font-family:inherit}',
+            '.wh-notif-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}',
+            '.wh-notif-title{font-size:19px;font-weight:900}',
+            '.wh-notif-close{border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;border-radius:10px;padding:7px 11px;font-family:inherit;font-weight:900;cursor:pointer}',
+            '.wh-notif-limit{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:12px;padding:10px 12px;line-height:1.8;font-size:13px;font-weight:700;margin-bottom:10px}',
+            '.wh-notif-perm{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#f0fdfa;border:1px solid #99f6e4;color:#134e4a;border-radius:12px;padding:10px 12px;margin-bottom:10px;font-weight:800;line-height:1.7}',
+            '.wh-notif-perm.denied{background:#fef2f2;border-color:#fecaca;color:#991b1b}',
+            '.wh-notif-btn{border:1px solid #0f766e;background:#0f766e;color:#fff;border-radius:10px;padding:8px 12px;font-family:inherit;font-weight:900;cursor:pointer}',
+            '.wh-notif-btn.secondary{background:#fff;color:#0f766e}',
+            '.wh-notif-list{display:flex;flex-direction:column;gap:9px}',
+            '.wh-notif-item{border:1px solid #e2e8f0;background:#f8fafc;border-radius:14px;padding:12px;text-align:right;width:100%;font-family:inherit;color:#0f172a;cursor:pointer}',
+            '.wh-notif-item.unread{background:#ecfdf5;border-color:#6ee7b7;box-shadow:inset 4px 0 0 #059669}',
+            '.wh-notif-item-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:5px}',
+            '.wh-notif-kind{font-size:11px;font-weight:900;background:#ccfbf1;color:#115e59;border-radius:999px;padding:3px 8px}',
+            '.wh-notif-state{font-size:11px;font-weight:900;border-radius:999px;padding:3px 8px;background:#e2e8f0;color:#475569}',
+            '.wh-notif-state.unread{background:#059669;color:#fff}',
+            '.wh-notif-item-title{font-size:15px;font-weight:900;line-height:1.7}',
+            '.wh-notif-item-body{font-size:13.5px;line-height:1.8;color:#334155;white-space:pre-wrap;word-break:break-word}',
+            '.wh-notif-meta{font-size:12px;color:#64748b;margin-top:6px;line-height:1.7}',
+            '.wh-notif-empty{text-align:center;padding:28px 14px;color:#64748b;font-weight:800;line-height:1.9}',
+            'body.dark .wh-notif-bell,html.dark .wh-notif-bell{background:#1e293b;color:#f8fafc;border-color:#475569}',
+            'body.dark .wh-notif-panel,html.dark .wh-notif-panel{background:#111827;color:#f8fafc;border-color:#334155}',
+            'body.dark .wh-notif-close,html.dark .wh-notif-close{background:#1e293b;color:#f8fafc;border-color:#475569}',
+            'body.dark .wh-notif-item,html.dark .wh-notif-item{background:#1e293b;color:#f8fafc;border-color:#334155}',
+            'body.dark .wh-notif-item.unread,html.dark .wh-notif-item.unread{background:#052e2b;border-color:#0f766e}',
+            'body.dark .wh-notif-item-body,html.dark .wh-notif-item-body{color:#e2e8f0}',
+            'body.dark .wh-notif-meta,html.dark .wh-notif-meta{color:#cbd5e1}',
+            '@media (prefers-color-scheme:dark){.wh-notif-panel{background:#111827;color:#f8fafc;border-color:#334155}.wh-notif-item{background:#1e293b;color:#f8fafc;border-color:#334155}.wh-notif-item.unread{background:#052e2b;border-color:#0f766e}.wh-notif-item-body{color:#e2e8f0}.wh-notif-meta{color:#cbd5e1}.wh-notif-close{background:#1e293b;color:#f8fafc;border-color:#475569}}'
+        ].join('\n');
+        document.head.appendChild(style);
+    }
+
+    function permissionState() {
+        if (typeof global.Notification === 'undefined') return 'unsupported';
+        return global.Notification.permission || 'default';
+    }
+
+    function attach(appKey, client, options) {
+        ensureStyles();
+        var opts = options || {};
+        instances[appKey] = {
+            appKey: appKey,
+            client: client,
+            iconUrl: opts.iconUrl || 'icons/icon-192x192.png',
+            toast: typeof opts.toast === 'function' ? opts.toast : function () {},
+            state: opts.state || { notifications: [], unreadNotificationCount: 0, deviceStatus: 'approved' }
+        };
+        return instances[appKey];
+    }
+
+    function update(appKey, state) {
+        var inst = instances[appKey];
+        if (!inst) return;
+        inst.state = state || inst.state;
+        renderPanel(appKey);
+    }
+
+    function renderBell(appKey, state) {
+        ensureStyles();
+        var inst = instances[appKey];
+        if (inst && state) inst.state = state;
+        var st = state || (inst && inst.state) || {};
+        if (st.deviceStatus && st.deviceStatus !== 'approved') return '';
+        var unread = Number(st.unreadNotificationCount || 0);
+        return '<button type="button" class="wh-notif-bell" ' +
+            'onclick="window.BayanWarehouseNotificationsUI.toggle(\'' + esc(appKey) + '\')" ' +
+            'title="إشعارات المخزن" aria-label="إشعارات المخزن">' +
+            '<span aria-hidden="true">🔔</span><span>الإشعارات</span>' +
+            (unread > 0 ? '<span class="wh-notif-badge">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
+            '</button>';
+    }
+
+    function ensurePanel(appKey) {
+        ensureStyles();
+        var id = 'wh-notif-panel-' + appKey;
+        var el = document.getElementById(id);
+        if (el) return el;
+        el = document.createElement('div');
+        el.id = id;
+        el.className = 'wh-notif-backdrop';
+        el.setAttribute('dir', 'rtl');
+        el.onclick = function (ev) { if (ev.target === el) close(appKey); };
+        document.body.appendChild(el);
+        return el;
+    }
+
+    function permissionHtml(appKey) {
+        var perm = permissionState();
+        if (perm === 'granted') {
+            return '<div class="wh-notif-perm"><span>✅ إشعارات المتصفح مفعّلة على الجهاز ده</span>' +
+                '<span class="wh-notif-state unread">✓ مفعّلة</span></div>';
+        }
+        if (perm === 'denied') {
+            return '<div class="wh-notif-perm denied"><span>⛔ إشعارات المتصفح مقفولة من إعدادات المتصفح، لكن الجرس جوه البرنامج شغال</span>' +
+                '<span class="wh-notif-state">مش مفعّلة</span></div>';
+        }
+        if (perm === 'unsupported') {
+            return '<div class="wh-notif-perm denied"><span>المتصفح ده مش بيدعم إشعارات المتصفح، لكن الجرس جوه البرنامج شغال</span></div>';
+        }
+        return '<div class="wh-notif-perm"><span>فعّل إشعارات المتصفح عشان توصلك وانت فاتح البرنامج أو سايبه في الخلفية</span>' +
+            '<button type="button" class="wh-notif-btn" onclick="window.BayanWarehouseNotificationsUI.requestPermission(\'' +
+            esc(appKey) + '\')">🔔 تفعيل إشعارات المتصفح</button></div>';
+    }
+
+    function renderPanel(appKey) {
+        if (typeof document === 'undefined') return;
+        var inst = instances[appKey];
+        if (!inst) return;
+        var el = document.getElementById('wh-notif-panel-' + appKey);
+        if (!el || !el.classList.contains('open')) return;
+        var st = inst.state || {};
+        var list = Array.isArray(st.notifications) ? st.notifications : [];
+        var unread = Number(st.unreadNotificationCount || 0);
+        var html = '<div class="wh-notif-panel" role="dialog" aria-label="إشعارات المخزن">' +
+            '<div class="wh-notif-head"><div class="wh-notif-title">🔔 إشعارات المخزن' +
+            (unread ? ' (' + unread + ' جديد)' : '') + '</div>' +
+            '<button type="button" class="wh-notif-close" onclick="window.BayanWarehouseNotificationsUI.close(\'' +
+            esc(appKey) + '\')">✕ إغلاق</button></div>' +
+            '<div class="wh-notif-limit">الإشعارات دي بتوصل لحظياً والبرنامج مفتوح أو في الخلفية، وبتفضل محفوظة هنا في الجرس. ' +
+            'الإشعار والتطبيق مقفول خالص والإشعار اليومي المجدول لسه محتاجين سيرفر إشعارات خارجي ما اتنشرش.</div>' +
+            permissionHtml(appKey);
+        if (unread > 0) {
+            html += '<div style="margin-bottom:10px;text-align:left">' +
+                '<button type="button" class="wh-notif-btn secondary" ' +
+                'onclick="window.BayanWarehouseNotificationsUI.markAllRead(\'' + esc(appKey) + '\')">' +
+                '✓ تعليم الكل كمقروء</button></div>';
+        }
+        if (!list.length) {
+            html += '<div class="wh-notif-empty">مفيش إشعارات لسه<br>لما يضاف منتج جديد أو صاحب المحل يبعت رسالة هتظهر هنا.</div>';
+        } else {
+            html += '<div class="wh-notif-list">' + list.map(function (n) {
+                return '<button type="button" class="wh-notif-item' + (n.read ? '' : ' unread') + '" ' +
+                    'onclick="window.BayanWarehouseNotificationsUI.markRead(\'' + esc(appKey) + '\',\'' + esc(n.id) + '\')">' +
+                    '<span class="wh-notif-item-top"><span class="wh-notif-kind">' + typeIcon(n.type) + ' ' +
+                    esc(typeLabel(n.type)) + '</span><span class="wh-notif-state' + (n.read ? '' : ' unread') + '">' +
+                    (n.read ? '✓ مقروء' : '● جديد') + '</span></span>' +
+                    '<span class="wh-notif-item-title">' + esc(n.title) + '</span>' +
+                    (n.body ? '<span class="wh-notif-item-body">' + esc(n.body) + '</span>' : '') +
+                    '<span class="wh-notif-meta">' + esc(fmtDateTime(n.createdAt)) +
+                    (n.createdBy ? ' • من ' + esc(n.createdBy) : '') + '</span></button>';
+            }).join('') + '</div>';
+        }
+        el.innerHTML = html + '</div>';
+    }
+
+    function toggle(appKey) {
+        var el = ensurePanel(appKey);
+        if (el.classList.contains('open')) close(appKey);
+        else open(appKey);
+    }
+
+    function open(appKey) {
+        var el = ensurePanel(appKey);
+        el.classList.add('open');
+        renderPanel(appKey);
+    }
+
+    function close(appKey) {
+        var el = document.getElementById('wh-notif-panel-' + appKey);
+        if (el) el.classList.remove('open');
+    }
+
+    async function requestPermission(appKey) {
+        var inst = instances[appKey];
+        if (typeof global.Notification === 'undefined') {
+            if (inst) inst.toast('المتصفح ده مش بيدعم إشعارات المتصفح', 'error');
+            return 'unsupported';
+        }
+        try {
+            var perm = await global.Notification.requestPermission();
+            renderPanel(appKey);
+            if (inst) {
+                inst.toast(perm === 'granted'
+                    ? '✅ اتفعّلت إشعارات المتصفح على الجهاز ده'
+                    : 'إشعارات المتصفح ما اتفعّلتش، والجرس جوه البرنامج شغال',
+                    perm === 'granted' ? 'success' : 'info');
+            }
+            return perm;
+        } catch (e) {
+            renderPanel(appKey);
+            return permissionState();
+        }
+    }
+
+    function markRead(appKey, notificationId) {
+        var inst = instances[appKey];
+        if (inst && inst.client) inst.client.markNotificationRead(notificationId);
+    }
+
+    function markAllRead(appKey) {
+        var inst = instances[appKey];
+        if (inst && inst.client) inst.client.markAllNotificationsRead();
+    }
+
+    function handleIncoming(appKey, notification, state) {
+        var inst = instances[appKey];
+        if (!inst || !notification) return;
+        if (state) inst.state = state;
+        inst.toast('🔔 ' + notification.title, 'info');
+        renderPanel(appKey);
+        if (typeof global.Notification !== 'undefined' && global.Notification.permission === 'granted') {
+            try {
+                var browserNotification = new global.Notification(notification.title, {
+                    body: notification.body || '',
+                    icon: inst.iconUrl,
+                    badge: inst.iconUrl,
+                    tag: 'bayan-warehouse-' + notification.id,
+                    dir: 'rtl',
+                    lang: 'ar'
+                });
+                browserNotification.onclick = function () {
+                    try { global.focus(); } catch (e) {}
+                    open(appKey);
+                    browserNotification.close();
+                };
+            } catch (e) {}
+        }
+    }
+
+    global.BayanWarehouseNotificationsUI = {
+        attach: attach,
+        update: update,
+        renderBell: renderBell,
+        toggle: toggle,
+        open: open,
+        close: close,
+        requestPermission: requestPermission,
+        markRead: markRead,
+        markAllRead: markAllRead,
+        handleIncoming: handleIncoming,
+        permissionState: permissionState
+    };
+})(typeof window !== 'undefined' ? window : globalThis);

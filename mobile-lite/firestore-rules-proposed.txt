@@ -81,6 +81,30 @@ service cloud.firestore {
           && request.resource.data.showCostValue is bool;
       }
 
+      // مخزني: الإشعارات (منتج جديد / رسالة صاحب المحل / تنبيه)
+      // pushStatus جاهز لسيرفر push خارجي لاحقاً؛ حالياً التوصيل جوه
+      // البرنامج وإشعار متصفح وهو مفتوح أو في الخلفية فقط.
+      match /warehouse_notifications/{notificationId} {
+        allow get, list: if serial.size() >= 3;
+        allow create: if serial.size() >= 3
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 160
+          && request.resource.data.body is string
+          && request.resource.data.body.size() <= 1000
+          && request.resource.data.type in ['new_product', 'owner_message', 'alert']
+          && request.resource.data.audience == 'approved_devices'
+          && request.resource.data.createdByDeviceId is string
+          && request.resource.data.excludeDeviceId is string
+          && request.resource.data.pushStatus in ['pending_server', 'sent', 'failed', 'not_required'];
+        // تحديث حالة push لاحقاً من السيرفر فقط عملياً؛ القواعد الحالية بلا
+        // Auth لا تستطيع إثبات هوية السيرفر، لذلك تُراجع قبل أي نشر.
+        allow update: if serial.size() >= 3
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['pushStatus', 'pushSentAt', 'pushError']);
+        allow delete: if false;
+      }
+
       // مخزني: الأجهزة المتصلة والموافقة والصلاحيات
       match /warehouse_devices/{deviceId} {
         allow get, list: if serial.size() >= 3;

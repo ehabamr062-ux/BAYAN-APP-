@@ -92,6 +92,9 @@
             onStateChange: function (st) {
                 state.syncState = st;
                 updateAppDeviceGate(st);
+                if (global.BayanWarehouseNotificationsUI) {
+                    global.BayanWarehouseNotificationsUI.update('desktop', st);
+                }
                 if (state.isOpen) render();
                 updateHeaderButtonBadge();
             },
@@ -106,8 +109,20 @@
             },
             onConflict: function (conflict) {
                 notify('⚠️ تنبيه مزامنة المخزن: ' + (conflict.message || 'تعارض مع جهاز تاني'), 'error');
+            },
+            onNotification: function (notification, st) {
+                if (global.BayanWarehouseNotificationsUI) {
+                    global.BayanWarehouseNotificationsUI.handleIncoming('desktop', notification, st);
+                }
             }
         });
+        if (global.BayanWarehouseNotificationsUI) {
+            global.BayanWarehouseNotificationsUI.attach('desktop', syncClient, {
+                iconUrl: 'icons/icon-192x192.png',
+                toast: notify,
+                state: state.syncState
+            });
+        }
         return syncClient;
     }
 
@@ -144,6 +159,7 @@
             '    </div>' +
             '    <div class="dwh-header-left">' +
             '      <span id="dwh-sync-pill" class="dwh-pill state-synced"><span class="dwh-dot"></span><span class="dwh-sync-txt">متزامن لحظيًا ⚡</span></span>' +
+            '      <span id="dwh-notif-bell"></span>' +
             '      <span class="dwh-pill">📦 عرض وسحب فقط</span>' +
             '    </div>' +
             '  </div>' +
@@ -221,6 +237,10 @@
             if (txt) txt.textContent = syncStatus.label;
         }
 
+        var bell = document.getElementById('dwh-notif-bell');
+        if (bell && global.BayanWarehouseNotificationsUI) {
+            bell.innerHTML = global.BayanWarehouseNotificationsUI.renderBell('desktop', state.syncState);
+        }
         ['items', 'live', 'reports', 'photos'].forEach(function (t) {
             var btn = document.getElementById('dwh-tab-' + t);
             if (btn) btn.classList.toggle('active', state.activeTab === t);

@@ -832,6 +832,55 @@
         return DEVICE_STATUSES.indexOf(device.status) !== -1 ? device.status : 'pending';
     }
 
+    // ---- Warehouse notifications (pure logic) ----
+    // Stored at users/{serial}/warehouse_notifications/{id}. The fields below
+    // deliberately leave a clean hand-off for a future external push server:
+    // it can query pushStatus == 'pending_server', respect audience /
+    // excludeDeviceId / scheduledFor, send Web Push, then mark pushStatus.
+    // Until that server exists, delivery is in-app + browser-while-open only.
+    var NOTIFICATION_TYPES = ['new_product', 'owner_message', 'alert'];
+
+    function sanitizeWarehouseNotification(raw, now) {
+        var n = raw && typeof raw === 'object' ? raw : {};
+        var type = NOTIFICATION_TYPES.indexOf(n.type) !== -1 ? n.type : 'alert';
+        var createdAt = n.createdAt || isoNow(now);
+        return {
+            id: String(n.id || generateId('wh_notif')),
+            title: String(n.title || '').trim().slice(0, 160),
+            body: String(n.body || '').trim().slice(0, 1000),
+            type: type,
+            createdAt: createdAt,
+            createdBy: String(n.createdBy || 'صاحب المحل').trim() || 'صاحب المحل',
+            createdByDeviceId: String(n.createdByDeviceId || ''),
+            createdByAppType: ['admin', 'mobile', 'desktop'].indexOf(n.createdByAppType) !== -1
+                ? n.createdByAppType : 'admin',
+            itemId: n.itemId ? String(n.itemId) : null,
+            itemName: String(n.itemName || '').trim(),
+            audience: 'approved_devices',
+            excludeDeviceId: String(n.excludeDeviceId || n.createdByDeviceId || ''),
+            deliveryMode: 'in_app_browser',
+            pushStatus: ['pending_server', 'sent', 'failed', 'not_required'].indexOf(n.pushStatus) !== -1
+                ? n.pushStatus : 'pending_server',
+            pushRequestedAt: n.pushRequestedAt || createdAt,
+            scheduledFor: n.scheduledFor || null,
+            dedupeKey: String(n.dedupeKey || n.id || '')
+        };
+    }
+
+    function canDeviceReceiveNotification(device, notification) {
+        if (!device || !notification) return false;
+        if (deviceAccessState(device) !== 'approved') return false;
+        if (notification.excludeDeviceId && String(notification.excludeDeviceId) === String(device.id || '')) return false;
+        if (notification.createdByDeviceId && String(notification.createdByDeviceId) === String(device.id || '')) return false;
+        return true;
+    }
+
+    function notificationTypeLabel(type) {
+        if (type === 'new_product') return 'منتج جديد';
+        if (type === 'owner_message') return 'رسالة من صاحب المحل';
+        return 'تنبيه';
+    }
+
     var api = {
         DEFAULT_MIN_STOCK: DEFAULT_MIN_STOCK,
         toAsciiDigits: toAsciiDigits,
@@ -865,7 +914,11 @@
         isDeviceOnline: isDeviceOnline,
         canViewCostValue: canViewCostValue,
         canDeviceWithdraw: canDeviceWithdraw,
-        deviceAccessState: deviceAccessState
+        deviceAccessState: deviceAccessState,
+        NOTIFICATION_TYPES: NOTIFICATION_TYPES,
+        sanitizeWarehouseNotification: sanitizeWarehouseNotification,
+        canDeviceReceiveNotification: canDeviceReceiveNotification,
+        notificationTypeLabel: notificationTypeLabel
     };
 
     if (typeof module !== 'undefined' && module.exports) {

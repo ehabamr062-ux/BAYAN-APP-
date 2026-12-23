@@ -1,7 +1,7 @@
 // ============================================================
 //  Bayan Warehouse Admin - Service Worker (v1.0.0)
 // ============================================================
-const CACHE_NAME = 'bayan-warehouse-admin-v106';
+const CACHE_NAME = 'bayan-warehouse-admin-v107';
 const ASSETS = [
     './warehouse-admin.html',
     './warehouse-admin-manifest.json',
@@ -9,6 +9,7 @@ const ASSETS = [
     './js/modules/warehouse-admin.js',
     './mobile-lite/js/warehouse-core.js',
     './mobile-lite/js/warehouse-sync.js',
+    './mobile-lite/js/warehouse-notifications.js',
     './mobile-lite/js/warehouse-photos.js',
     './lib/firebase-app-compat.js',
     './lib/firebase-firestore-compat.js',

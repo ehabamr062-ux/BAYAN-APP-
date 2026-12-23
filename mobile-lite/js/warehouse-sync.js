@@ -8,6 +8,8 @@
 //   - users/{serial}/warehouse_settings/config (owner privacy settings)
 //   - users/{serial}/warehouse_devices/{deviceId} (connected devices,
 //     approval status & per-device permissions)
+//   - users/{serial}/warehouse_notifications/{notificationId} (owner/product
+//     notifications; in-app + browser while open until a push server exists)
 (function (global) {
     'use strict';
 
@@ -91,6 +93,7 @@
         var onStateChange = typeof config.onStateChange === 'function' ? config.onStateChange : function () {};
         var onSyncStatus = typeof config.onSyncStatus === 'function' ? config.onSyncStatus : function () {};
         var onConflict = typeof config.onConflict === 'function' ? config.onConflict : function () {};
+        var onNotification = typeof config.onNotification === 'function' ? config.onNotification : function () {};
 
         function requireAdmin(actionLabel) {
             if (role === 'admin') return null;
@@ -108,6 +111,7 @@
         var unsubSettings = null;
         var unsubDevices = null;
         var unsubOwnDevice = null;
+        var unsubNotifications = null;
         var heartbeatTimer = null;
         var warehouseSettings = core.normalizeWarehouseSettings(null);
         var devicesMap = {};
@@ -117,6 +121,9 @@
         var cloudItemsMap = {};
         var cloudMovementsMap = {};
         var cloudPhotosMap = {};
+        var cloudNotificationsMap = {};
+        var notificationsBaselineReady = false;
+        var knownNotificationIds = {};
         var isFlushing = false;
         var isConnected = false;
         var lastError = '';
@@ -195,6 +202,51 @@
             }
         }
 
+        function notificationReadKey(serial) {
+            return cacheKey(serial, 'notification_read_' + appType);
+        }
+
+        function readNotificationIds(serial) {
+            var list = safeJsonParse(localStorage.getItem(notificationReadKey(serial)) || '[]', []);
+            var map = {};
+            if (Array.isArray(list)) list.forEach(function (id) { if (id) map[String(id)] = true; });
+            return map;
+        }
+
+        function saveReadNotificationIds(serial, map) {
+            var ids = Object.keys(map || {}).slice(-500);
+            safeSetLocalStorage(notificationReadKey(serial), JSON.stringify(ids));
+        }
+
+        function visibleNotifications(serial) {
+            if (!accessApproved()) return [];
+            var read = readNotificationIds(serial);
+            return Object.keys(cloudNotificationsMap)
+                .map(function (k) { return cloudNotificationsMap[k]; })
+                .filter(function (n) {
+                    return n && core.canDeviceReceiveNotification(currentDevice, n);
+                })
+                .sort(function (a, b) {
+                    return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
+                })
+                .slice(0, 100)
+                .map(function (n) {
+                    return Object.assign({}, n, { read: Boolean(read[n.id]) });
+                });
+        }
+
+        function buildNotification(input) {
+            var now = (input && input.createdAt) || new Date().toISOString();
+            var deviceId = currentDevice && currentDevice.id ? currentDevice.id : localDeviceId();
+            return core.sanitizeWarehouseNotification(Object.assign({}, input || {}, {
+                createdAt: now,
+                createdByDeviceId: deviceId,
+                createdByAppType: appType,
+                excludeDeviceId: deviceId,
+                pushRequestedAt: now
+            }), now);
+        }
+
         function accessApproved() {
             return role === 'admin' || core.deviceAccessState(currentDevice) === 'approved';
         }
@@ -212,6 +264,7 @@
                     currentDevice: currentDevice,
                     deviceStatus: core.deviceAccessState(currentDevice),
                     deviceNeedsName: deviceNeedsName,
+                    notifications: [], unreadNotificationCount: 0,
                     canViewCostValue: false, canWithdraw: false
                 };
             }
@@ -237,6 +290,7 @@
             photosArr.sort(function (a, b) {
                 return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
             });
+            var notifications = visibleNotifications(serial);
             var itemsByName = {};
             activeItems.forEach(function (it) {
                 itemsByName[it.normalizedName || core.normalizeArabic(it.name)] = it;
@@ -258,6 +312,8 @@
                 currentDevice: currentDevice,
                 deviceStatus: core.deviceAccessState(currentDevice),
                 deviceNeedsName: deviceNeedsName,
+                notifications: notifications,
+                unreadNotificationCount: notifications.filter(function (n) { return !n.read; }).length,
                 canViewCostValue: core.canViewCostValue(warehouseSettings, currentDevice),
                 canWithdraw: core.canDeviceWithdraw(currentDevice)
             };
@@ -508,6 +564,7 @@
             var itemsCol = userRef.collection('warehouse_items');
             var movsCol = userRef.collection('warehouse_movements');
             var photosCol = userRef.collection('warehouse_photos');
+            var notificationsCol = userRef.collection('warehouse_notifications');
 
             if (op.opType === 'add_photo') {
                 var photoRef = photosCol.doc(op.photo.id);
@@ -537,20 +594,29 @@
                 var itemRef = itemsCol.doc(op.item.id);
                 var initMov = op.initialMovement || null;
                 var initMovRef = initMov ? movsCol.doc(initMov.id) : null;
+                var notification = op.notification ? core.sanitizeWarehouseNotification(op.notification) : null;
+                var notificationRef = notification ? notificationsCol.doc(notification.id) : null;
 
                 await db.runTransaction(async function (tx) {
                     var itemSnap = await tx.get(itemRef);
                     var movSnap = initMovRef ? await tx.get(initMovRef) : null;
+                    var notifSnap = notificationRef ? await tx.get(notificationRef) : null;
                     if (itemSnap.exists) {
                         // Already created (idempotent retry)
                         if (initMovRef && movSnap && !movSnap.exists) {
                             tx.set(initMovRef, initMov);
+                        }
+                        if (notificationRef && notification && (!notifSnap || !notifSnap.exists)) {
+                            tx.set(notificationRef, notification);
                         }
                         return;
                     }
                     tx.set(itemRef, op.item);
                     if (initMovRef && initMov && (!movSnap || !movSnap.exists)) {
                         tx.set(initMovRef, initMov);
+                    }
+                    if (notificationRef && notification && (!notifSnap || !notifSnap.exists)) {
+                        tx.set(notificationRef, notification);
                     }
                 });
                 return { ok: true };
@@ -700,6 +766,10 @@
             if (unsubItems) { try { unsubItems(); } catch (e) {} unsubItems = null; }
             if (unsubMovements) { try { unsubMovements(); } catch (e) {} unsubMovements = null; }
             if (unsubPhotos) { try { unsubPhotos(); } catch (e) {} unsubPhotos = null; }
+            if (unsubNotifications) { try { unsubNotifications(); } catch (e) {} unsubNotifications = null; }
+            notificationsBaselineReady = false;
+            knownNotificationIds = {};
+            cloudNotificationsMap = {};
             dataListenersSerial = '';
         }
 
@@ -772,6 +842,46 @@
                 }
             );
 
+            var notificationsQuery = userRef.collection('warehouse_notifications');
+            if (typeof notificationsQuery.orderBy === 'function') {
+                try { notificationsQuery = notificationsQuery.orderBy('createdAt', 'desc').limit(100); } catch (e) {}
+            }
+            unsubNotifications = notificationsQuery.onSnapshot(
+                function (snap) {
+                    var nextMap = {};
+                    snap.forEach(function (doc) {
+                        var data = core.sanitizeWarehouseNotification(
+                            Object.assign({}, doc.data() || {}, { id: doc.id }));
+                        nextMap[String(data.id)] = data;
+                    });
+                    var incoming = [];
+                    if (notificationsBaselineReady) {
+                        Object.keys(nextMap).forEach(function (id) {
+                            if (!knownNotificationIds[id]) incoming.push(nextMap[id]);
+                        });
+                    }
+                    cloudNotificationsMap = nextMap;
+                    knownNotificationIds = {};
+                    Object.keys(nextMap).forEach(function (id) { knownNotificationIds[id] = true; });
+                    notificationsBaselineReady = true;
+                    isConnected = true;
+                    lastError = '';
+                    var state = emitState();
+                    incoming
+                        .filter(function (n) {
+                            return core.canDeviceReceiveNotification(currentDevice, n);
+                        })
+                        .sort(function (a, b) {
+                            return (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0);
+                        })
+                        .forEach(function (n) { onNotification(n, state); });
+                },
+                function (err) {
+                    console.warn('[WarehouseSync] Notifications listener error:', err);
+                    emitState();
+                }
+            );
+
             flushQueue();
         }
 
@@ -783,6 +893,7 @@
                 cloudItemsMap = {};
                 cloudMovementsMap = {};
                 cloudPhotosMap = {};
+                cloudNotificationsMap = {};
                 currentDevice = null;
                 devicesMap = {};
                 emitState();
@@ -883,6 +994,7 @@
             cloudItemsMap = {};
             cloudMovementsMap = {};
             cloudPhotosMap = {};
+            cloudNotificationsMap = {};
             currentDevice = null;
             devicesMap = {};
             warehouseSettings = core.normalizeWarehouseSettings(null);
@@ -950,6 +1062,18 @@
                 item: clean,
                 initialMovement: initialMovement,
                 initialMovementId: initialMovement ? initialMovement.id : null,
+                notification: buildNotification({
+                    id: 'wh_notif_item_' + clean.id,
+                    title: 'منتج جديد في المخزن: ' + clean.name,
+                    body: 'اتضاف صنف جديد في المخزن: ' + clean.name +
+                        (clean.quantity > 0 ? ' — الرصيد الافتتاحي ' + clean.quantity + ' ' + clean.unit : ''),
+                    type: 'new_product',
+                    createdAt: now,
+                    createdBy: actor,
+                    itemId: clean.id,
+                    itemName: clean.name,
+                    dedupeKey: 'new_product:' + clean.id
+                }),
                 createdAt: now
             });
 
@@ -1173,14 +1297,29 @@
             if (db && online && typeof db.batch === 'function') {
                 try {
                     var userRef = db.collection('users').doc(serial);
-                    for (var i = 0; i < prepared.length; i += 200) {
-                        var chunk = prepared.slice(i, i + 200);
+                    for (var i = 0; i < prepared.length; i += 150) {
+                        var chunk = prepared.slice(i, i + 150);
                         var batch = db.batch();
                         chunk.forEach(function (entry) {
                             batch.set(userRef.collection('warehouse_items').doc(entry.item.id), entry.item);
                             if (entry.movement) {
                                 batch.set(userRef.collection('warehouse_movements').doc(entry.movement.id), entry.movement);
                             }
+                            batch.set(
+                                userRef.collection('warehouse_notifications').doc('wh_notif_item_' + entry.item.id),
+                                buildNotification({
+                                    id: 'wh_notif_item_' + entry.item.id,
+                                    title: 'منتج جديد في المخزن: ' + entry.item.name,
+                                    body: 'اتضاف صنف جديد في المخزن: ' + entry.item.name +
+                                        (entry.item.quantity > 0 ? ' — الرصيد الافتتاحي ' + entry.item.quantity + ' ' + entry.item.unit : ''),
+                                    type: 'new_product',
+                                    createdAt: now,
+                                    createdBy: who,
+                                    itemId: entry.item.id,
+                                    itemName: entry.item.name,
+                                    dedupeKey: 'new_product:' + entry.item.id
+                                })
+                            );
                         });
                         await batch.commit();
                     }
@@ -1195,6 +1334,18 @@
                     opId: core.generateId('wh_op'), opType: 'create_item', serial: serial,
                     item: entry.item, initialMovement: entry.movement,
                     initialMovementId: entry.movement ? entry.movement.id : null,
+                    notification: buildNotification({
+                        id: 'wh_notif_item_' + entry.item.id,
+                        title: 'منتج جديد في المخزن: ' + entry.item.name,
+                        body: 'اتضاف صنف جديد في المخزن: ' + entry.item.name +
+                            (entry.item.quantity > 0 ? ' — الرصيد الافتتاحي ' + entry.item.quantity + ' ' + entry.item.unit : ''),
+                        type: 'new_product',
+                        createdAt: now,
+                        createdBy: who,
+                        itemId: entry.item.id,
+                        itemName: entry.item.name,
+                        dedupeKey: 'new_product:' + entry.item.id
+                    }),
                     createdAt: now
                 });
             });
@@ -1304,6 +1455,56 @@
             return { ok: true, synced: synced };
         }
 
+
+        async function sendNotification(input) {
+            var denied = requireAdmin('إرسال إشعار');
+            if (denied) return denied;
+            var serial = activeSerial || currentSerial();
+            if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
+            var title = String((input && input.title) || '').trim();
+            var body = String((input && input.body) || '').trim();
+            if (!title) return { ok: false, code: 'EMPTY_NOTIFICATION_TITLE', message: 'اكتب عنوان الإشعار الأول' };
+            if (!body) return { ok: false, code: 'EMPTY_NOTIFICATION_BODY', message: 'اكتب نص الإشعار الأول' };
+            var type = input && input.type === 'alert' ? 'alert' : 'owner_message';
+            var notification = buildNotification({
+                title: title,
+                body: body,
+                type: type,
+                createdBy: String((input && input.actor) || 'صاحب المحل').trim() || 'صاحب المحل'
+            });
+            notification.dedupeKey = notification.id;
+            var db = typeof getDb === 'function' ? getDb() : null;
+            if (!db || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                return { ok: false, code: 'OFFLINE', message: 'إرسال الإشعار محتاج نت عشان يوصل للأجهزة' };
+            }
+            try {
+                await db.collection('users').doc(serial).collection('warehouse_notifications')
+                    .doc(notification.id).set(notification);
+                return { ok: true, notification: notification };
+            } catch (err) {
+                return { ok: false, message: 'تعذر إرسال الإشعار — تأكد من النت وحاول تاني' };
+            }
+        }
+
+        function markNotificationRead(notificationId) {
+            var serial = activeSerial || currentSerial();
+            if (!serial || !notificationId) return { ok: false };
+            var read = readNotificationIds(serial);
+            read[String(notificationId)] = true;
+            saveReadNotificationIds(serial, read);
+            emitState();
+            return { ok: true };
+        }
+
+        function markAllNotificationsRead() {
+            var serial = activeSerial || currentSerial();
+            if (!serial) return { ok: false };
+            var read = readNotificationIds(serial);
+            visibleNotifications(serial).forEach(function (n) { read[n.id] = true; });
+            saveReadNotificationIds(serial, read);
+            emitState();
+            return { ok: true };
+        }
 
         async function setDeviceName(name) {
             var clean = String(name || '').trim();
@@ -1425,6 +1626,9 @@
             setShowCostValue: setShowCostValue,
             setDeviceStatus: setDeviceStatus,
             setDevicePermissions: setDevicePermissions,
+            sendNotification: sendNotification,
+            markNotificationRead: markNotificationRead,
+            markAllNotificationsRead: markAllNotificationsRead,
             compressImageFile: compressImageFile
         };
     }

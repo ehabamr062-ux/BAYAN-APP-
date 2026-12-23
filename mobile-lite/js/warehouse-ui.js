@@ -100,6 +100,9 @@
             onStateChange: function (state) {
                 uiState.syncState = state;
                 updateAppDeviceGate(state);
+                if (global.BayanWarehouseNotificationsUI) {
+                    global.BayanWarehouseNotificationsUI.update('mobile', state);
+                }
                 if (uiState.activeMainTab === 'warehouse') {
                     renderWarehouseView();
                 }
@@ -116,6 +119,11 @@
             },
             onConflict: function (conflict) {
                 notify('⚠️ تنبيه مزامنة المخزن: ' + (conflict.message || 'تعارض مع جهاز تاني'), 'error');
+            },
+            onNotification: function (notification, state) {
+                if (global.BayanWarehouseNotificationsUI) {
+                    global.BayanWarehouseNotificationsUI.handleIncoming('mobile', notification, state);
+                }
             }
         });
         if (global.BayanWarehousePhotos) {
@@ -123,6 +131,13 @@
         }
         if (global.BayanWarehouseReports) {
             global.BayanWarehouseReports.attach('mobile', uiState, renderWarehouseView);
+        }
+        if (global.BayanWarehouseNotificationsUI) {
+            global.BayanWarehouseNotificationsUI.attach('mobile', syncClient, {
+                iconUrl: 'icons/icon-192x192.png',
+                toast: notify,
+                state: uiState.syncState
+            });
         }
         return syncClient;
     }
@@ -193,6 +208,8 @@
             '<span class="wh-sync-dot"></span>' +
             '<span class="wh-sync-text">' + esc(syncStatus.label) + '</span>' +
             '</div>' +
+            (global.BayanWarehouseNotificationsUI
+                ? global.BayanWarehouseNotificationsUI.renderBell('mobile', st) : '') +
             '<span class="wh-mode-chip" style="cursor:default;"><i class="fa-solid fa-dolly"></i> عرض وسحب</span>' +
             '</div>';
 
@@ -597,6 +614,7 @@
         initClient().start(serial);
     }
     function onLogout() {
+        if (global.BayanWarehouseNotificationsUI) global.BayanWarehouseNotificationsUI.close('mobile');
         if (syncClient) syncClient.clearForLogout();
         var gate = getAppDeviceGate();
         if (gate) gate.hide();
