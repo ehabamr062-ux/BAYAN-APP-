@@ -13,9 +13,17 @@ function createMockFirestore() {
     const store = new Map();
     const listeners = new Map();
 
+    const docListeners = new Map();
+    function notifyDoc(docPath) {
+        const set = docListeners.get(docPath);
+        if (!set) return;
+        const has = store.has(docPath);
+        const snap = { exists: has, id: docPath.split('/').pop(),
+            data: () => (has ? JSON.parse(JSON.stringify(store.get(docPath))) : undefined) };
+        set.forEach((cb) => cb(snap));
+    }
     function notifyCol(colPath) {
         const set = listeners.get(colPath);
-        if (!set) return;
         const docs = [];
         for (const [k, v] of store.entries()) {
             if (k.startsWith(colPath + '/') && k.slice(colPath.length + 1).indexOf('/') === -1) {
@@ -23,7 +31,10 @@ function createMockFirestore() {
             }
         }
         const snap = { forEach: (cb) => docs.forEach(cb), empty: docs.length === 0 };
-        set.forEach((cb) => cb(snap));
+        if (set) set.forEach((cb) => cb(snap));
+        for (const docPath of docListeners.keys()) {
+            if (docPath.startsWith(colPath + '/')) notifyDoc(docPath);
+        }
     }
 
     function docRef(docPath) {
@@ -39,6 +50,12 @@ function createMockFirestore() {
                 store.set(docPath, Object.assign({}, prev, JSON.parse(JSON.stringify(data))));
                 const idx = docPath.lastIndexOf('/');
                 notifyCol(docPath.slice(0, idx));
+            },
+            onSnapshot(cb) {
+                if (!docListeners.has(docPath)) docListeners.set(docPath, new Set());
+                docListeners.get(docPath).add(cb);
+                notifyDoc(docPath);
+                return () => { docListeners.get(docPath).delete(cb); };
             }
         };
     }
@@ -121,7 +138,7 @@ function createMockFirestore() {
 function createDeviceSandbox(name, role, sharedDb) {
     const ls = new Map();
     const sandbox = {
-        console, Date, Math, JSON, Number, String, Boolean, Array, Object, RegExp, Promise, setTimeout, clearTimeout,
+        console, Date, Math, JSON, Number, String, Boolean, Array, Object, RegExp, Promise, setTimeout, clearTimeout, setInterval, clearInterval,
         navigator: { onLine: true },
         localStorage: {
             getItem: (k) => (ls.has(k) ? ls.get(k) : null),
@@ -159,6 +176,22 @@ function createDeviceSandbox(name, role, sharedDb) {
     admin.client.start('TEST-SERIAL-99');
     phone.client.start('TEST-SERIAL-99');
     desktop.client.start('TEST-SERIAL-99');
+    const tick = () => new Promise((r) => setTimeout(r, 20));
+    await tick();
+    // New devices start pending and see no warehouse data until approved.
+    assert.strictEqual(phone.client.getState().deviceStatus, 'pending');
+    assert.strictEqual(desktop.client.getState().deviceStatus, 'pending');
+    assert.strictEqual(phone.client.getState().items.length, 0);
+    assert.strictEqual(admin.client.getState().deviceStatus, 'approved');
+    const pendingDevices = admin.client.getState().devices.filter((d) => d.status === 'pending');
+    assert.strictEqual(pendingDevices.length, 2);
+    for (const d of pendingDevices) {
+        assert.strictEqual((await admin.client.setDeviceStatus(d.id, 'approved')).ok, true);
+    }
+    await tick();
+    assert.strictEqual(phone.client.getState().deviceStatus, 'approved');
+    assert.strictEqual(desktop.client.getState().deviceStatus, 'approved');
+    console.log('ok - new devices wait for admin approval before seeing warehouse data');
 
     // 1. Mobile & Desktop are strictly BLOCKED from adding/editing/deleting/in/adjust
     const phoneCreate = await phone.client.createItem({ name: 'محاولة غير مصرحة', quantity: 10 });
@@ -329,7 +362,47 @@ function createDeviceSandbox(name, role, sharedDb) {
     assert.ok(core.itemsToCsv(phone.client.getState().items).includes('مكرونة حوا'));
     console.log('ok - bulk prices, CSV import parse, barcode search and Excel export');
 
-    console.log('\n10 three-app warehouse integration tests passed');
+        // 11. Cost-value privacy: global hide wins everywhere; per-device hide is narrower
+    assert.strictEqual(phone.client.getState().canViewCostValue, true);
+    assert.strictEqual((await phone.client.setShowCostValue(false)).code, 'ADMIN_ONLY');
+    assert.strictEqual((await admin.client.setShowCostValue(false)).ok, true);
+    await tick();
+    assert.strictEqual(admin.client.getState().canViewCostValue, false);
+    assert.strictEqual(phone.client.getState().canViewCostValue, false);
+    assert.strictEqual(desktop.client.getState().canViewCostValue, false);
+    assert.strictEqual((await admin.client.setShowCostValue(true)).ok, true);
+    await tick();
+    const phoneDevice = admin.client.getState().devices.find((d) => d.appType === 'mobile');
+    assert.strictEqual((await admin.client.setDevicePermissions(phoneDevice.id, { viewCostValue: false })).ok, true);
+    await tick();
+    assert.strictEqual(phone.client.getState().canViewCostValue, false);
+    assert.strictEqual(desktop.client.getState().canViewCostValue, true);
+    await admin.client.setDevicePermissions(phoneDevice.id, { viewCostValue: true });
+    await tick();
+    console.log('ok - cost value global hide and per-device hide apply on all apps');
+
+    // 12. Withdraw permission + reject device
+    const pastaNow = phone.client.getState().items.find((i) => i.name === 'مكرونة حوا');
+    await admin.client.setDevicePermissions(phoneDevice.id, { withdraw: false });
+    await tick();
+    assert.strictEqual(phone.client.getState().canWithdraw, false);
+    const blockedOut = await phone.client.recordMovement({ itemId: pastaNow.id, type: 'out', quantity: 1, actor: 'أحمد' });
+    assert.strictEqual(blockedOut.ok, false);
+    assert.strictEqual(blockedOut.code, 'WITHDRAW_FORBIDDEN');
+    await admin.client.setDevicePermissions(phoneDevice.id, { withdraw: true });
+    await tick();
+    const deskDevice = admin.client.getState().devices.find((d) => d.appType === 'desktop');
+    await admin.client.setDeviceStatus(deskDevice.id, 'rejected');
+    await tick();
+    assert.strictEqual(desktop.client.getState().deviceStatus, 'rejected');
+    assert.strictEqual(desktop.client.getState().items.length, 0);
+    await admin.client.setDeviceStatus(deskDevice.id, 'approved');
+    await tick();
+    assert.strictEqual(desktop.client.getState().deviceStatus, 'approved');
+    assert.ok(desktop.client.getState().items.length > 0);
+    console.log('ok - withdraw permission and device reject/approve are enforced');
+
+    console.log('\n12 three-app warehouse integration tests passed');
 })().catch((err) => {
     console.error(err);
     process.exit(1);

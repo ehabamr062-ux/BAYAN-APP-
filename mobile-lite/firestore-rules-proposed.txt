@@ -73,6 +73,22 @@ service cloud.firestore {
         allow list, delete: if false;
         allow get, create, update: if serial.size() >= 3;
       }
+
+      // مخزني: إعدادات الخصوصية (إظهار/إخفاء قيمة المخزن بالتكلفة)
+      match /warehouse_settings/{docId} {
+        allow list, delete: if false;
+        allow get, create, update: if serial.size() >= 3
+          && request.resource.data.showCostValue is bool;
+      }
+
+      // مخزني: الأجهزة المتصلة والموافقة والصلاحيات
+      match /warehouse_devices/{deviceId} {
+        allow get, list: if serial.size() >= 3;
+        allow create, update: if serial.size() >= 3
+          && request.resource.data.appType in ['admin', 'mobile', 'desktop']
+          && request.resource.data.status in ['pending', 'approved', 'rejected'];
+        allow delete: if false;
+      }
     }
 
     // أي مسار آخر مرفوض

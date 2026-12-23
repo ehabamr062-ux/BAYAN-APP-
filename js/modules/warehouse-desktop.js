@@ -210,6 +210,10 @@
 
         var body = document.getElementById('dwh-body');
         if (!body) return;
+        if (state.syncState.deviceStatus && state.syncState.deviceStatus !== 'approved') {
+            body.innerHTML = renderDeviceGate(state.syncState);
+            return;
+        }
 
         var today = core().localDateStr(new Date());
         var rep = core().buildPeriodReport(state.syncState.items, state.syncState.movements, today, today, today);
@@ -218,7 +222,7 @@
             '<div class="dwh-kpi blue"><div class="dwh-kpi-label">إجمالي الأصناف</div><div class="dwh-kpi-val">' + fmtNum(rep.totalItems) + '</div><div class="dwh-kpi-sub">إجمالي القطع: ' + fmtNum(rep.totalPieces) + '</div></div>' +
             '<div class="dwh-kpi amber" style="cursor:pointer;" onclick="window.BayanDesktopWarehouse.setFilter(\'low\')"><div class="dwh-kpi-label">خلص أو قرب يخلص</div><div class="dwh-kpi-val">' + fmtNum(rep.alertCount) + '</div><div class="dwh-kpi-sub">خلصان: ' + fmtNum(rep.outOfStockCount) + ' • قليل: ' + fmtNum(rep.lowStockCount) + '</div></div>' +
             '<div class="dwh-kpi red"><div class="dwh-kpi-label">اتسحب النهاردة</div><div class="dwh-kpi-val">' + fmtNum(rep.todayOut) + '</div><div class="dwh-kpi-sub">إجمالي السحب اليوم</div></div>' +
-            '<div class="dwh-kpi green"><div class="dwh-kpi-label">قيمة المخزن بالتكلفة</div><div class="dwh-kpi-val">' + fmtNum(rep.totalCostValue) + ' ج.م</div><div class="dwh-kpi-sub">بسعر البيع: ' + fmtNum(rep.totalSellValue) + ' ج.م</div></div>' +
+            '<div class="dwh-kpi green"><div class="dwh-kpi-label">قيمة المخزن بالتكلفة</div><div class="dwh-kpi-val">' + (state.syncState.canViewCostValue === false ? '🔒 مخفية' : fmtNum(rep.totalCostValue) + ' ج.م') + '</div><div class="dwh-kpi-sub">بسعر البيع: ' + fmtNum(rep.totalSellValue) + ' ج.م</div></div>' +
             '</div>';
 
         if (global.BayanWarehouseReports) {
@@ -237,6 +241,37 @@
                     : (global.BayanWarehousePhotos
                         ? (initClient().ensurePhotos(), global.BayanWarehousePhotos.render('desktop', state.syncState.photos, { readOnly: true }))
                         : '<div class="dwh-card">الصور غير متاحة دلوقتي</div>'))));
+    }
+
+
+    function renderDeviceGate(st) {
+        var rejected = st.deviceStatus === 'rejected';
+        var device = st.currentDevice || {};
+        var html = '<div class="dwh-card" style="text-align:center;padding:36px 22px;">' +
+            '<div style="font-size:44px;">' + (rejected ? '⛔' : '⏳') + '</div>' +
+            '<div style="font-size:20px;font-weight:900;margin:12px 0;">' +
+            (rejected ? 'الجهاز ده موقوف من لوحة التحكم' : 'الجهاز ده مستني موافقة صاحب المحل') + '</div>' +
+            '<div style="line-height:1.9;">' +
+            (rejected
+                ? 'مش هتقدر تشوف بيانات المخزن من الجهاز ده. كلّم صاحب المحل لو ده بالغلط.'
+                : 'افتح لوحة تحكم مخزني ووافق على الجهاز ده من قسم «الأجهزة المتصلة»، وبعدها البيانات هتظهر هنا على طول.') +
+            '</div>';
+        if (!rejected) {
+            html += '<div style="max-width:420px;margin:18px auto 0;text-align:right;">' +
+                '<label style="font-weight:800;">اسم الجهاز ده</label>' +
+                '<input type="text" id="dwh-device-name" class="dwh-input" style="width:100%;margin-top:6px;" ' +
+                'placeholder="مثال: كمبيوتر المحل" value="' + esc(device.name || '') + '">' +
+                '<button type="button" class="dwh-btn" style="width:100%;justify-content:center;margin-top:8px;" ' +
+                'onclick="window.BayanDesktopWarehouse.saveDeviceName()">حفظ اسم الجهاز</button></div>';
+        }
+        return html + '</div>';
+    }
+
+    async function saveDeviceName() {
+        var input = document.getElementById('dwh-device-name');
+        var res = await initClient().setDeviceName(input ? input.value : '');
+        notify(res.ok ? '✅ اتحفظ اسم الجهاز' : ('⚠️ ' + (res.message || 'اكتب اسم الجهاز')), res.ok ? 'success' : 'error');
+        render();
     }
 
     function renderItemsTab(st) {
@@ -276,6 +311,7 @@
                     sellPrice = '<span>السعر: ' + fmtNum(item.sellPrice) + ' ج.م</span>';
                 }
                 var isZero = Number(item.quantity || 0) <= 0;
+                var withdrawBlocked = st.canWithdraw === false;
 
                 html += '<div class="dwh-item-card status-' + status + '">' +
                     '<div class="dwh-item-head">' +
@@ -292,9 +328,9 @@
                     '  </div>' +
                     '</div>' +
                     '<button type="button" class="dwh-btn out" style="width:100%;justify-content:center;" ' +
-                    (isZero ? 'disabled style="width:100%;justify-content:center;opacity:0.55;cursor:not-allowed;"' : '') +
+                    ((isZero || withdrawBlocked) ? 'disabled style="width:100%;justify-content:center;opacity:0.55;cursor:not-allowed;"' : '') +
                     ' onclick="window.BayanDesktopWarehouse.openWithdrawModal(\'' + esc(item.id) + '\')">' +
-                    (isZero ? 'الرصيد صفر — غير متاح للسحب' : '⬆️ تسجيل سحب من المخزن') +
+                    (withdrawBlocked ? '🔒 صلاحية السحب مقفولة على الجهاز ده' : (isZero ? 'الرصيد صفر — غير متاح للسحب' : '⬆️ تسجيل سحب من المخزن')) +
                     '</button>' +
                     '</div>';
             });
@@ -340,6 +376,10 @@
     function toggleSort() { state.sortBy = state.sortBy === 'alpha' ? 'low_stock' : 'alpha'; render(); }
 
     function openWithdrawModal(itemId) {
+        if (state.syncState.canWithdraw === false) {
+            notify('🔒 صلاحية السحب مقفولة على الجهاز ده من لوحة التحكم', 'error');
+            return;
+        }
         var item = state.syncState.itemsMap[String(itemId)];
         if (!item || item.deleted) return;
         if (Number(item.quantity || 0) <= 0) {
@@ -411,6 +451,7 @@
         closeWithdrawModal: closeWithdrawModal,
         submitWithdrawForm: submitWithdrawForm,
         openLightbox: openLightbox,
+        saveDeviceName: saveDeviceName,
         startSyncIfLoggedIn: startSyncIfLoggedIn,
         getClient: function () { return initClient(); }
     };

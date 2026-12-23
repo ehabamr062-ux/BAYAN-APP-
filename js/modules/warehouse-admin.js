@@ -6,7 +6,7 @@
 (function (global) {
     'use strict';
 
-    var ADMIN_VERSION = '1.0.4';
+    var ADMIN_VERSION = '1.0.5';
     var UNITS = ['قطعة', 'كرتونة', 'كيس', 'علبة', 'زجاجة', 'كيلو', 'لتر', 'دستة', 'باكو', 'شوال'];
     var LS_SERIAL_KEY = 'bayan_wh_admin_serial_v1';
     var LS_PIN_HASH_PREFIX = 'bayan_wh_admin_pin_hash_';
@@ -382,7 +382,8 @@
             '  <div class="wa-kpi blue"><div class="wa-kpi-label"><i class="fa-solid fa-boxes-stacked"></i> إجمالي الأصناف</div><div class="wa-kpi-val">' + fmtNum(rep.totalItems) + '</div><div class="wa-kpi-sub">إجمالي القطع: ' + fmtNum(rep.totalPieces) + '</div></div>' +
             '  <div class="wa-kpi amber" style="cursor:pointer;" onclick="window.BayanWarehouseAdmin.jumpToAlerts()"><div class="wa-kpi-label"><i class="fa-solid fa-triangle-exclamation"></i> خلص أو قرب يخلص</div><div class="wa-kpi-val">' + fmtNum(rep.alertCount) + '</div><div class="wa-kpi-sub">خلصان: ' + fmtNum(rep.outOfStockCount) + ' • قليل: ' + fmtNum(rep.lowStockCount) + '</div></div>' +
             '  <div class="wa-kpi green"><div class="wa-kpi-label"><i class="fa-solid fa-arrow-down"></i> دخل / خرج النهاردة</div><div class="wa-kpi-val">+' + fmtNum(rep.todayIn) + ' / -' + fmtNum(rep.todayOut) + '</div><div class="wa-kpi-sub">وارد وصادر اليوم لحظيًا</div></div>' +
-            '  <div class="wa-kpi"><div class="wa-kpi-label"><i class="fa-solid fa-coins"></i> قيمة المخزن</div><div class="wa-kpi-val" style="font-size:16px;">' + (rep.costPricedCount > 0 ? ('تكلفة: ' + fmtNum(rep.totalCostValue) + ' ج.م') : 'بدون أسعار بعد') + '</div><div class="wa-kpi-sub">' + (rep.sellPricedCount > 0 ? ('سعر البيع: ' + fmtNum(rep.totalSellValue) + ' ج.م') : 'ضيف الأسعار في الأصناف') + '</div></div>' +
+            '  <div class="wa-kpi"><div class="wa-kpi-label"><i class="fa-solid fa-coins"></i> قيمة المخزن بالتكلفة</div><div class="wa-kpi-val" style="font-size:16px;">' + (st.canViewCostValue === false ? '🔒 مخفية للخصوصية' : (rep.costPricedCount > 0 ? ('تكلفة: ' + fmtNum(rep.totalCostValue) + ' ج.م') : 'بدون أسعار بعد')) + '</div><div class="wa-kpi-sub">' + (rep.sellPricedCount > 0 ? ('سعر البيع: ' + fmtNum(rep.totalSellValue) + ' ج.م') : 'ضيف الأسعار في الأصناف') + '</div>' +
+            '  <button type="button" class="wa-btn" style="margin-top:8px;" onclick="window.BayanWarehouseAdmin.toggleCostValue()">' + (st.settings && st.settings.showCostValue === false ? '👁️ إظهار قيمة المخزن بالتكلفة على كل الأجهزة' : '🙈 إخفاء قيمة المخزن بالتكلفة عن كل الأجهزة') + '</button></div>' +
             '</div>' +
 
             // Tabs
@@ -392,6 +393,7 @@
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'reports' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'reports\')"><i class="fa-solid fa-chart-column"></i><span>التقارير والسجل</span></button>' +
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'photos' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'photos\')"><i class="fa-solid fa-images"></i><span>الصور</span></button>' +
             '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'quick' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'quick\')"><i class="fa-solid fa-bolt"></i><span>إضافة سريعة</span></button>' +
+            '  <button type="button" class="wa-tab-btn ' + (state.activeTab === 'devices' ? 'active' : '') + '" onclick="window.BayanWarehouseAdmin.setTab(\'devices\')"><i class="fa-solid fa-mobile-screen"></i><span>الأجهزة المتصلة' + ((st.devices || []).filter(function (d) { return d.status === 'pending'; }).length ? ' (' + (st.devices || []).filter(function (d) { return d.status === 'pending'; }).length + ' مستني موافقة)' : '') + '</span></button>' +
             '</div>';
 
         if (state.activeTab === 'items') {
@@ -400,6 +402,8 @@
             html += renderLiveTab(st);
         } else if (state.activeTab === 'quick') {
             html += renderQuickTab();
+        } else if (state.activeTab === 'devices') {
+            html += renderDevicesTab(st);
         } else if (state.activeTab === 'photos') {
             initAdminSyncClient().ensurePhotos();
             html += global.BayanWarehousePhotos
@@ -486,6 +490,77 @@
     }
 
     function showMoreItems() { state.itemsLimit += 120; renderAdminShell(); }
+
+
+    function renderDevicesTab(st) {
+        var devices = st.devices || [];
+        var onlineCount = devices.filter(function (d) { return core().isDeviceOnline(d); }).length;
+        var pendingCount = devices.filter(function (d) { return d.status === 'pending'; }).length;
+        var html = '<div class="wa-card"><div class="wa-card-title"><span>📱 الأجهزة المتصلة (' + devices.length + ')</span>' +
+            '<span style="font-size:12px;">متصل دلوقتي: ' + onlineCount + ' • مستني موافقة: ' + pendingCount + '</span></div>' +
+            '<div style="line-height:1.9;margin-bottom:12px;">الجهاز الجديد ما يقدرش يشوف بيانات المخزن غير لما توافق عليه من هنا. ' +
+            'صلاحية «قيمة المخزن بالتكلفة» لو مقفولة من الزرار اللي فوق تبقى مخفية عن الكل، ولو مفتوحة تقدر تخفيها عن جهاز بعينه من هنا.</div>';
+        if (devices.length === 0) {
+            html += '<div class="wa-empty">لسه مفيش أجهزة مسجلة — أي جهاز يفتح البرنامج بعد التحديث هيظهر هنا</div>';
+        }
+        devices.forEach(function (d) {
+            var online = core().isDeviceOnline(d);
+            var typeLabel = d.appType === 'admin' ? '👑 لوحة التحكم' : (d.appType === 'desktop' ? '💻 كمبيوتر' : '📱 موبايل');
+            var statusLabel = d.status === 'approved' ? '✅ مقبول' : (d.status === 'rejected' ? '⛔ مرفوض / موقوف' : '⏳ مستني موافقة');
+            var perms = d.permissions || {};
+            html += '<div class="wa-mov-row"><div class="wa-mov-top">' +
+                '<strong>' + esc(d.name || 'جهاز بدون اسم') + '</strong>' +
+                '<span class="wa-badge ' + (online ? 'ok' : 'low') + '">' + (online ? '🟢 متصل دلوقتي' : '⚪ مش متصل') + '</span></div>' +
+                '<div class="wa-mov-meta"><span>' + typeLabel + '</span><span>' + statusLabel + '</span>' +
+                '<span>آخر ظهور: ' + esc(fmtDateTime(d.lastSeenAt)) + '</span></div>';
+            if (d.appType !== 'admin') {
+                html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">';
+                if (d.status !== 'approved') {
+                    html += '<button type="button" class="wa-btn in" onclick="window.BayanWarehouseAdmin.setDeviceStatus(\'' + esc(d.id) + '\',\'approved\')">✅ موافقة على الجهاز</button>';
+                }
+                if (d.status !== 'rejected') {
+                    html += '<button type="button" class="wa-btn danger" onclick="window.BayanWarehouseAdmin.setDeviceStatus(\'' + esc(d.id) + '\',\'rejected\')">⛔ رفض / إيقاف</button>';
+                }
+                html += '<button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.toggleDevicePermission(\'' + esc(d.id) + '\',\'viewCostValue\')">' +
+                    (perms.viewCostValue === false ? '👁️ إظهار قيمة المخزن بالتكلفة للجهاز ده' : '🙈 إخفاء قيمة المخزن بالتكلفة عن الجهاز ده') + '</button>' +
+                    '<button type="button" class="wa-btn" onclick="window.BayanWarehouseAdmin.toggleDevicePermission(\'' + esc(d.id) + '\',\'withdraw\')">' +
+                    (perms.withdraw === false ? '✅ السماح بالسحب من الجهاز ده' : '🔒 منع السحب من الجهاز ده') + '</button>' +
+                    '</div>' +
+                    '<div style="margin-top:8px;line-height:1.9;">قيمة المخزن بالتكلفة: <strong>' + (perms.viewCostValue === false ? 'مخفية عن الجهاز ده' : 'ظاهرة للجهاز ده (لو الإعداد العام مفتوح)') + '</strong>' +
+                    ' • السحب: <strong>' + (perms.withdraw === false ? 'ممنوع' : 'مسموح') + '</strong></div>';
+            }
+            html += '</div>';
+        });
+        return html + '</div>';
+    }
+
+    async function toggleCostValue() {
+        var show = !(state.syncState.settings && state.syncState.settings.showCostValue === false);
+        var res = await initAdminSyncClient().setShowCostValue(!show);
+        showToast(res.ok
+            ? (show ? '🙈 اتخفت قيمة المخزن بالتكلفة عن كل الأجهزة' : '👁️ بقت قيمة المخزن بالتكلفة ظاهرة على كل الأجهزة')
+            : ('⚠️ ' + (res.message || 'تعذر حفظ الإعداد')), res.ok ? 'success' : 'error');
+        renderAdminShell();
+    }
+
+    async function setDeviceStatus(deviceId, status) {
+        var res = await initAdminSyncClient().setDeviceStatus(deviceId, status);
+        showToast(res.ok
+            ? (status === 'approved' ? '✅ اتوافق على الجهاز وهيقدر يشوف المخزن' : '⛔ اتوقف الجهاز ومش هيشوف بيانات المخزن')
+            : ('⚠️ ' + (res.message || 'تعذر الحفظ')), res.ok ? 'success' : 'error');
+        renderAdminShell();
+    }
+
+    async function toggleDevicePermission(deviceId, field) {
+        var device = (state.syncState.devices || []).find(function (d) { return d.id === deviceId; });
+        if (!device) return;
+        var patch = {};
+        patch[field] = !(device.permissions && device.permissions[field] !== false);
+        var res = await initAdminSyncClient().setDevicePermissions(deviceId, patch);
+        showToast(res.ok ? '✅ اتحفظت صلاحية الجهاز' : ('⚠️ ' + (res.message || 'تعذر الحفظ')),
+            res.ok ? 'success' : 'error');
+        renderAdminShell();
+    }
 
     function renderLiveTab(st) {
         var alertItems = core().searchItems(st.items, '', 'low_stock', 'low');
@@ -1356,6 +1431,9 @@
         onQuickCsv: onQuickCsv,
         applyBulkPrices: applyBulkPrices,
         printLabels: printLabels,
-        enableLowStockAlerts: enableLowStockAlerts
+        enableLowStockAlerts: enableLowStockAlerts,
+        toggleCostValue: toggleCostValue,
+        setDeviceStatus: setDeviceStatus,
+        toggleDevicePermission: toggleDevicePermission
     };
 })(typeof window !== 'undefined' ? window : globalThis);

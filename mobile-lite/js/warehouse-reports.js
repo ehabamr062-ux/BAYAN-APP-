@@ -95,7 +95,7 @@
             '<div class="whr-kpi"><div class="whr-kpi-label">اتسحب الأسبوع ده</div><div class="whr-kpi-val">' + fmtNum(rep.weekOut) + '</div><div class="whr-kpi-sub">وارد الأسبوع: ' + fmtNum(rep.weekIn) + '</div></div>' +
             '<div class="whr-kpi"><div class="whr-kpi-label">دخل في الفترة</div><div class="whr-kpi-val">+' + fmtNum(rep.periodIn) + '</div><div class="whr-kpi-sub">' + esc(rep.startDate) + ' ⬅ ' + esc(rep.endDate) + '</div></div>' +
             '<div class="whr-kpi"><div class="whr-kpi-label">خرج في الفترة</div><div class="whr-kpi-val">-' + fmtNum(rep.periodOut) + '</div><div class="whr-kpi-sub">حركات الفترة: ' + fmtNum(rep.periodMovementCount) + '</div></div>' +
-            '<div class="whr-kpi"><div class="whr-kpi-label">قيمة المخزن بالتكلفة</div><div class="whr-kpi-val">' + fmtNum(rep.totalCostValue) + ' ج.م</div><div class="whr-kpi-sub">بسعر البيع: ' + fmtNum(rep.totalSellValue) + ' ج.م</div></div>' +
+            '<div class="whr-kpi"><div class="whr-kpi-label">قيمة المخزن بالتكلفة</div><div class="whr-kpi-val">' + (st.canViewCostValue === false ? '🔒 مخفية' : fmtNum(rep.totalCostValue) + ' ج.م') + '</div><div class="whr-kpi-sub">بسعر البيع: ' + fmtNum(rep.totalSellValue) + ' ج.م</div></div>' +
             '<div class="whr-kpi"><div class="whr-kpi-label">إجمالي الأصناف والقطع</div><div class="whr-kpi-val">' + fmtNum(rep.totalItems) + '</div><div class="whr-kpi-sub">إجمالي القطع: ' + fmtNum(rep.totalPieces) + '</div></div>' +
             '</div>';
 

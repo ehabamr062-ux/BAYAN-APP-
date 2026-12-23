@@ -160,6 +160,10 @@
         if (!container || !core()) return;
 
         var st = uiState.syncState;
+        if (st.deviceStatus && st.deviceStatus !== 'approved') {
+            container.innerHTML = renderDeviceGate(st);
+            return;
+        }
         var syncStatus = st.syncStatus || { state: 'synced', label: 'متزامن لحظيًا ⚡' };
         var today = core().localDateStr(new Date());
         var rep = core().buildPeriodReport(st.items, st.movements, today, today, today);
@@ -179,7 +183,7 @@
             '<div class="wh-kpi-card blue" style="padding:10px;"><div class="wh-kpi-label" style="font-size:11px;">الأصناف</div><div class="wh-kpi-val" style="font-size:17px;">' + fmtNum(rep.totalItems) + '</div></div>' +
             '<div class="wh-kpi-card amber" style="padding:10px;cursor:pointer;" onclick="window.BayanWarehouseUI.setStockFilter(\'low\')"><div class="wh-kpi-label" style="font-size:11px;">نواقص</div><div class="wh-kpi-val" style="font-size:17px;">' + fmtNum(rep.alertCount) + '</div></div>' +
             '<div class="wh-kpi-card red" style="padding:10px;"><div class="wh-kpi-label" style="font-size:11px;">مسحوب اليوم</div><div class="wh-kpi-val" style="font-size:17px;">' + fmtNum(rep.todayOut) + '</div></div>' +
-            '<div class="wh-kpi-card green" style="padding:10px;"><div class="wh-kpi-label" style="font-size:11px;">قيمة المخزن بالتكلفة</div><div class="wh-kpi-val" style="font-size:17px;">' + fmtNum(rep.totalCostValue) + ' ج.م</div></div>' +
+            '<div class="wh-kpi-card green" style="padding:10px;"><div class="wh-kpi-label" style="font-size:11px;">قيمة المخزن بالتكلفة</div><div class="wh-kpi-val" style="font-size:17px;">' + (st.canViewCostValue === false ? '🔒 مخفية' : fmtNum(rep.totalCostValue) + ' ج.م') + '</div></div>' +
             '</div>';
 
         // Same tabs as owner admin, view-only (withdrawal stays in items)
@@ -214,6 +218,37 @@
         }
 
         container.innerHTML = html;
+    }
+
+
+    function renderDeviceGate(st) {
+        var rejected = st.deviceStatus === 'rejected';
+        var device = st.currentDevice || {};
+        var html = '<div class="wh-empty" style="padding:28px 18px;text-align:center;">' +
+            '<div style="font-size:40px;">' + (rejected ? '⛔' : '⏳') + '</div>' +
+            '<div style="font-size:18px;font-weight:900;margin:10px 0;">' +
+            (rejected ? 'الجهاز ده موقوف من لوحة التحكم' : 'الجهاز ده مستني موافقة صاحب المحل') + '</div>' +
+            '<div style="line-height:1.9;">' +
+            (rejected
+                ? 'مش هتقدر تشوف بيانات المخزن من الجهاز ده. كلّم صاحب المحل لو ده بالغلط.'
+                : 'افتح لوحة تحكم مخزني ووافق على الجهاز ده من قسم «الأجهزة المتصلة»، وبعدها البيانات هتظهر هنا على طول.') +
+            '</div>';
+        if (!rejected) {
+            html += '<div style="margin-top:16px;text-align:right;">' +
+                '<label style="font-weight:800;">اسم الجهاز ده</label>' +
+                '<input type="text" id="wh-device-name" class="wh-search-input" style="width:100%;margin-top:6px;" ' +
+                'placeholder="مثال: موبايل عمرو / موبايل أبويا" value="' + esc(device.name || '') + '">' +
+                '<button type="button" class="wh-act-btn" style="width:100%;margin-top:8px;" ' +
+                'onclick="window.BayanWarehouseUI.saveDeviceName()">حفظ اسم الجهاز</button></div>';
+        }
+        return html + '</div>';
+    }
+
+    async function saveDeviceName() {
+        var input = document.getElementById('wh-device-name');
+        var res = await initClient().setDeviceName(input ? input.value : '');
+        notify(res.ok ? '✅ اتحفظ اسم الجهاز' : ('⚠️ ' + (res.message || 'اكتب اسم الجهاز')), res.ok ? 'success' : 'error');
+        renderWarehouseView();
     }
 
     function renderItemsTab(st) {
@@ -275,6 +310,7 @@
                 }
 
                 var isZero = Number(item.quantity || 0) <= 0;
+                var withdrawBlocked = st.canWithdraw === false;
                 html += '<div class="wh-item-card status-' + status + '">' +
                     '<div class="wh-item-main">' +
                     '  <div class="wh-item-thumb" onclick="window.BayanWarehouseUI.openPhotoLightbox(\'' + esc(item.id) + '\')" title="تكبير الصورة">' + thumbHtml + '</div>' +
@@ -288,9 +324,9 @@
                     '  </div>' +
                     '</div>' +
                     '<button type="button" class="wh-act-btn wh-act-out" style="width:100%;" ' +
-                    (isZero ? 'disabled style="width:100%;opacity:0.55;cursor:not-allowed;"' : '') +
+                    ((isZero || withdrawBlocked) ? 'disabled style="width:100%;opacity:0.55;cursor:not-allowed;"' : '') +
                     ' onclick="window.BayanWarehouseUI.openWithdrawModal(\'' + esc(item.id) + '\')">' +
-                    '<i class="fa-solid fa-arrow-up"></i> ' + (isZero ? 'الرصيد صفر — غير متاح للسحب' : 'تسجيل سحب من المخزن') +
+                    '<i class="fa-solid fa-arrow-up"></i> ' + (withdrawBlocked ? '🔒 صلاحية السحب مقفولة على الجهاز ده' : (isZero ? 'الرصيد صفر — غير متاح للسحب' : 'تسجيل سحب من المخزن')) +
                     '</button>' +
                     '</div>';
             });
@@ -371,6 +407,10 @@
     }
 
     function openWithdrawModal(itemId) {
+        if (uiState.syncState.canWithdraw === false) {
+            notify('🔒 صلاحية السحب مقفولة على الجهاز ده من لوحة التحكم', 'error');
+            return;
+        }
         ensureModalsExist();
         var item = uiState.syncState.itemsMap[String(itemId)];
         if (!item || item.deleted) {
@@ -555,6 +595,7 @@
         onSerialChanged: onSerialChanged,
         onLogout: onLogout,
         onCashierModeChanged: onCashierModeChanged,
-        getClient: function () { return initClient(); }
+        getClient: function () { return initClient(); },
+        saveDeviceName: saveDeviceName
     };
 })(typeof window !== 'undefined' ? window : globalThis);

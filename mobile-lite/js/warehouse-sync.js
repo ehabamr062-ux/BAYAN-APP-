@@ -5,6 +5,9 @@
 //   - users/{serial}/warehouse_movements/{moveId}
 //   - users/{serial}/warehouse_photos/{photoId} (shared photo gallery,
 //     unrelated to items; upload/delete allowed from every app)
+//   - users/{serial}/warehouse_settings/config (owner privacy settings)
+//   - users/{serial}/warehouse_devices/{deviceId} (connected devices,
+//     approval status & per-device permissions)
 (function (global) {
     'use strict';
 
@@ -84,6 +87,7 @@
         var getSerial = config.getSerial;
         var deviceTag = config.deviceTag || 'mobile-lite';
         var role = config.role === 'admin' ? 'admin' : 'withdraw_only';
+        var appType = config.appType || (role === 'admin' ? 'admin' : (deviceTag === 'desktop' ? 'desktop' : 'mobile'));
         var onStateChange = typeof config.onStateChange === 'function' ? config.onStateChange : function () {};
         var onSyncStatus = typeof config.onSyncStatus === 'function' ? config.onSyncStatus : function () {};
         var onConflict = typeof config.onConflict === 'function' ? config.onConflict : function () {};
@@ -101,6 +105,15 @@
         var unsubItems = null;
         var unsubMovements = null;
         var unsubPhotos = null;
+        var unsubSettings = null;
+        var unsubDevices = null;
+        var unsubOwnDevice = null;
+        var heartbeatTimer = null;
+        var warehouseSettings = core.normalizeWarehouseSettings(null);
+        var devicesMap = {};
+        var currentDevice = null;
+        var deviceNeedsName = false;
+        var dataListenersSerial = '';
         var cloudItemsMap = {};
         var cloudMovementsMap = {};
         var cloudPhotosMap = {};
@@ -182,9 +195,26 @@
             }
         }
 
+        function accessApproved() {
+            return role === 'admin' || core.deviceAccessState(currentDevice) === 'approved';
+        }
+
         function getMergedState() {
             var serial = activeSerial || currentSerial();
             var pending = pendingOpsFor(serial);
+            if (!accessApproved()) {
+                // Pending/rejected devices never receive warehouse data in UI state.
+                return {
+                    serial: serial, itemsMap: {}, itemsByName: {}, items: [], allItems: [],
+                    movementsMap: {}, movements: [], photosMap: {}, photos: [],
+                    pendingCount: 0, syncStatus: computeSyncStatus(0),
+                    settings: warehouseSettings, devices: devicesList(),
+                    currentDevice: currentDevice,
+                    deviceStatus: core.deviceAccessState(currentDevice),
+                    deviceNeedsName: deviceNeedsName,
+                    canViewCostValue: false, canWithdraw: false
+                };
+            }
             var merged = core.applyPendingQueue(cloudItemsMap, cloudMovementsMap, pending);
             var itemsArr = Object.keys(merged.items).map(function (k) { return merged.items[k]; });
             var activeItems = itemsArr.filter(function (it) { return it && !it.deleted; });
@@ -222,8 +252,196 @@
                 photosMap: photosMap,
                 photos: photosArr,
                 pendingCount: pending.length,
-                syncStatus: computeSyncStatus(pending.length)
+                syncStatus: computeSyncStatus(pending.length),
+                settings: warehouseSettings,
+                devices: devicesList(),
+                currentDevice: currentDevice,
+                deviceStatus: core.deviceAccessState(currentDevice),
+                deviceNeedsName: deviceNeedsName,
+                canViewCostValue: core.canViewCostValue(warehouseSettings, currentDevice),
+                canWithdraw: core.canDeviceWithdraw(currentDevice)
             };
+        }
+
+
+        function devicesList() {
+            return Object.keys(devicesMap).map(function (k) { return devicesMap[k]; })
+                .sort(function (a, b) {
+                    var rank = { pending: 0, approved: 1, rejected: 2 };
+                    var d = (rank[a.status] || 1) - (rank[b.status] || 1);
+                    if (d !== 0) return d;
+                    return String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || ''));
+                });
+        }
+
+        function deviceStorageKey(part) {
+            return STORAGE_PREFIX + 'device_' + appType + '_' + part;
+        }
+
+        function localDeviceId() {
+            var id = '';
+            try { id = localStorage.getItem(deviceStorageKey('id')) || ''; } catch (e) {}
+            if (!id) {
+                id = core.generateId('wh_device');
+                safeSetLocalStorage(deviceStorageKey('id'), id);
+            }
+            return id;
+        }
+
+        function suggestedDeviceName() {
+            if (appType === 'admin') return 'لوحة التحكم';
+            if (appType === 'desktop') return 'الكمبيوتر';
+            return 'موبايل';
+        }
+
+        function cachedDevice(serial) {
+            try {
+                var raw = localStorage.getItem(cacheKey(serial, 'device'));
+                return raw ? core.sanitizeWarehouseDevice(JSON.parse(raw)) : null;
+            } catch (e) { return null; }
+        }
+
+        function cacheCurrentDevice(serial) {
+            if (serial && currentDevice) {
+                safeSetLocalStorage(cacheKey(serial, 'device'), JSON.stringify(currentDevice));
+            }
+        }
+
+        function applyCurrentDevice(device, serial) {
+            var wasApproved = accessApproved();
+            currentDevice = device ? core.sanitizeWarehouseDevice(device) : null;
+            if (currentDevice) devicesMap[currentDevice.id] = currentDevice;
+            cacheCurrentDevice(serial || activeSerial);
+            var nowApproved = accessApproved();
+            if (nowApproved && !wasApproved) attachDataListeners(serial || activeSerial);
+            if (!nowApproved && wasApproved && role !== 'admin') detachDataListeners();
+            emitState();
+        }
+
+        async function registerDevice(serial) {
+            var db = typeof getDb === 'function' ? getDb() : null;
+            var id = localDeviceId();
+            var savedName = '';
+            try { savedName = localStorage.getItem(deviceStorageKey('name')) || ''; } catch (e) {}
+            deviceNeedsName = role !== 'admin' && !savedName;
+            var now = new Date().toISOString();
+            var local = cachedDevice(serial);
+            if (local && local.id === id) {
+                currentDevice = local;
+                devicesMap[id] = local;
+            }
+            if (!db || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                if (!currentDevice) {
+                    currentDevice = core.sanitizeWarehouseDevice({
+                        id: id, name: savedName || suggestedDeviceName(), appType: appType,
+                        status: role === 'admin' ? 'approved' : 'pending',
+                        firstSeenAt: now, lastSeenAt: now
+                    });
+                    devicesMap[id] = currentDevice;
+                }
+                emitState();
+                return currentDevice;
+            }
+            try {
+                var ref = db.collection('users').doc(serial).collection('warehouse_devices').doc(id);
+                var snap = await ref.get();
+                var existing = snap && snap.exists ? snap.data() : null;
+                var device;
+                if (existing) {
+                    device = core.sanitizeWarehouseDevice(Object.assign({}, existing, {
+                        id: id, appType: appType,
+                        name: savedName || existing.name || suggestedDeviceName(),
+                        lastSeenAt: now,
+                        status: role === 'admin' ? 'approved' : existing.status
+                    }));
+                    if (existing.name && !savedName) {
+                        // Name was already chosen on a previous open.
+                        deviceNeedsName = false;
+                        safeSetLocalStorage(deviceStorageKey('name'), existing.name);
+                    }
+                } else {
+                    device = core.sanitizeWarehouseDevice({
+                        id: id, name: savedName || suggestedDeviceName(), appType: appType,
+                        status: role === 'admin' ? 'approved' : 'pending',
+                        permissions: { viewCostValue: true, withdraw: true },
+                        firstSeenAt: now, lastSeenAt: now,
+                        approvedAt: role === 'admin' ? now : null,
+                        approvedBy: role === 'admin' ? 'لوحة التحكم' : ''
+                    });
+                }
+                await ref.set(device, { merge: true });
+                applyCurrentDevice(device, serial);
+                return device;
+            } catch (err) {
+                console.warn('[WarehouseSync] Device registration note:', err);
+                if (!currentDevice) {
+                    currentDevice = core.sanitizeWarehouseDevice({
+                        id: id, name: savedName || suggestedDeviceName(), appType: appType,
+                        status: role === 'admin' ? 'approved' : 'pending',
+                        firstSeenAt: now, lastSeenAt: now
+                    });
+                    devicesMap[id] = currentDevice;
+                }
+                emitState();
+                return currentDevice;
+            }
+        }
+
+        function startHeartbeat(serial) {
+            stopHeartbeat();
+            if (typeof setInterval !== 'function') return;
+            heartbeatTimer = setInterval(function () {
+                if (!serial || serial !== activeSerial || !currentDevice) return;
+                var db = typeof getDb === 'function' ? getDb() : null;
+                if (!db || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+                var now = new Date().toISOString();
+                currentDevice = Object.assign({}, currentDevice, { lastSeenAt: now });
+                devicesMap[currentDevice.id] = currentDevice;
+                cacheCurrentDevice(serial);
+                db.collection('users').doc(serial).collection('warehouse_devices')
+                    .doc(currentDevice.id).set({ lastSeenAt: now, appType: appType }, { merge: true })
+                    .catch(function () {});
+            }, 45000);
+            if (heartbeatTimer && typeof heartbeatTimer.unref === 'function') heartbeatTimer.unref();
+        }
+
+        function stopHeartbeat() {
+            if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+        }
+
+        function attachSettingsAndDevices(serial) {
+            var db = typeof getDb === 'function' ? getDb() : null;
+            if (!db) return;
+            var userRef = db.collection('users').doc(serial);
+            var settingsRef = userRef.collection('warehouse_settings').doc('config');
+            if (typeof settingsRef.onSnapshot === 'function') {
+                unsubSettings = settingsRef.onSnapshot(function (snap) {
+                    warehouseSettings = core.normalizeWarehouseSettings(
+                        snap && snap.exists ? snap.data() : null);
+                    emitState();
+                }, function () {});
+            }
+            if (role === 'admin') {
+                unsubDevices = userRef.collection('warehouse_devices').onSnapshot(function (snap) {
+                    var next = {};
+                    snap.forEach(function (doc) {
+                        var d = core.sanitizeWarehouseDevice(Object.assign({}, doc.data() || {}, { id: doc.id }));
+                        next[d.id] = d;
+                    });
+                    devicesMap = next;
+                    if (currentDevice && next[currentDevice.id]) currentDevice = next[currentDevice.id];
+                    emitState();
+                }, function () {});
+            } else {
+                var ownRef = userRef.collection('warehouse_devices').doc(localDeviceId());
+                if (typeof ownRef.onSnapshot === 'function') {
+                    unsubOwnDevice = ownRef.onSnapshot(function (snap) {
+                        if (snap && snap.exists) {
+                            applyCurrentDevice(Object.assign({}, snap.data() || {}, { id: snap.id || localDeviceId() }), serial);
+                        }
+                    }, function () {});
+                }
+            }
         }
 
         function computeSyncStatus(pendingCount) {
@@ -478,52 +696,28 @@
             }
         }
 
+        function detachDataListeners() {
+            if (unsubItems) { try { unsubItems(); } catch (e) {} unsubItems = null; }
+            if (unsubMovements) { try { unsubMovements(); } catch (e) {} unsubMovements = null; }
+            if (unsubPhotos) { try { unsubPhotos(); } catch (e) {} unsubPhotos = null; }
+            dataListenersSerial = '';
+        }
+
         function stop() {
-            if (unsubItems) {
-                try { unsubItems(); } catch (e) {}
-                unsubItems = null;
-            }
-            if (unsubMovements) {
-                try { unsubMovements(); } catch (e) {}
-                unsubMovements = null;
-            }
-            if (unsubPhotos) {
-                try { unsubPhotos(); } catch (e) {}
-                unsubPhotos = null;
-            }
+            detachDataListeners();
+            if (unsubSettings) { try { unsubSettings(); } catch (e) {} unsubSettings = null; }
+            if (unsubDevices) { try { unsubDevices(); } catch (e) {} unsubDevices = null; }
+            if (unsubOwnDevice) { try { unsubOwnDevice(); } catch (e) {} unsubOwnDevice = null; }
+            stopHeartbeat();
             isConnected = false;
         }
 
-        function start(serialOverride) {
-            var serial = String(serialOverride || currentSerial() || '').trim();
-            if (!serial) {
-                stop();
-                activeSerial = '';
-                cloudItemsMap = {};
-                cloudMovementsMap = {};
-                cloudPhotosMap = {};
-                emitState();
-                return;
-            }
-
-            if (activeSerial === serial && unsubItems && unsubMovements) {
-                flushQueue();
-                emitState();
-                return;
-            }
-
-            stop();
-            activeSerial = serial;
-            loadLocalCache(serial);
-            emitState();
-
+        function attachDataListeners(serial) {
+            if (!serial || dataListenersSerial === serial) return;
+            if (!accessApproved()) return;
             var db = typeof getDb === 'function' ? getDb() : null;
-            if (!db) {
-                lastError = 'Firebase غير مهيأ';
-                emitState();
-                return;
-            }
-
+            if (!db) return;
+            dataListenersSerial = serial;
             var userRef = db.collection('users').doc(serial);
 
             unsubItems = userRef.collection('warehouse_items').onSnapshot(
@@ -578,17 +772,68 @@
                 }
             );
 
+            flushQueue();
+        }
+
+        function start(serialOverride) {
+            var serial = String(serialOverride || currentSerial() || '').trim();
+            if (!serial) {
+                stop();
+                activeSerial = '';
+                cloudItemsMap = {};
+                cloudMovementsMap = {};
+                cloudPhotosMap = {};
+                currentDevice = null;
+                devicesMap = {};
+                emitState();
+                return;
+            }
+
+            if (activeSerial === serial && (unsubSettings || unsubOwnDevice || unsubDevices)) {
+                flushQueue();
+                emitState();
+                return;
+            }
+
+            stop();
+            activeSerial = serial;
+            loadLocalCache(serial);
+            var cached = cachedDevice(serial);
+            if (cached && cached.id === localDeviceId()) {
+                currentDevice = cached;
+                devicesMap[cached.id] = cached;
+            } else if (role === 'admin') {
+                currentDevice = core.sanitizeWarehouseDevice({
+                    id: localDeviceId(), name: 'لوحة التحكم', appType: 'admin', status: 'approved'
+                });
+                devicesMap[currentDevice.id] = currentDevice;
+            }
+            emitState();
+
+            var db = typeof getDb === 'function' ? getDb() : null;
+            if (!db) {
+                lastError = 'Firebase غير مهيأ';
+                emitState();
+                return;
+            }
+
+            attachSettingsAndDevices(serial);
+            registerDevice(serial).then(function () {
+                if (serial === activeSerial && accessApproved()) attachDataListeners(serial);
+            });
+            if (accessApproved()) attachDataListeners(serial);
+            startHeartbeat(serial);
+
             if (!listenersAttached && typeof window !== 'undefined') {
                 listenersAttached = true;
                 window.addEventListener('online', function () {
+                    if (activeSerial) registerDevice(activeSerial);
                     flushQueue();
                 });
                 window.addEventListener('offline', function () {
                     emitState();
                 });
             }
-
-            flushQueue();
         }
 
 
@@ -596,7 +841,7 @@
         // «الصور» tab is actually opened, not on every app start.
         function ensurePhotos() {
             var serial = activeSerial || currentSerial();
-            if (!serial || unsubPhotos) return;
+            if (!serial || unsubPhotos || !accessApproved()) return;
             var db = typeof getDb === 'function' ? getDb() : null;
             if (!db) return;
             var userRef = db.collection('users').doc(serial);
@@ -638,6 +883,9 @@
             cloudItemsMap = {};
             cloudMovementsMap = {};
             cloudPhotosMap = {};
+            currentDevice = null;
+            devicesMap = {};
+            warehouseSettings = core.normalizeWarehouseSettings(null);
             emitState();
         }
 
@@ -816,6 +1064,14 @@
         }
 
         async function recordMovement(req) {
+            if (req && req.type === 'out' && role !== 'admin') {
+                if (!accessApproved()) {
+                    return { ok: false, code: 'DEVICE_NOT_APPROVED', message: 'الجهاز ده لسه مستني موافقة صاحب المحل من لوحة التحكم' };
+                }
+                if (!core.canDeviceWithdraw(currentDevice)) {
+                    return { ok: false, code: 'WITHDRAW_FORBIDDEN', message: 'صلاحية السحب مقفولة على الجهاز ده من لوحة التحكم' };
+                }
+            }
             if (!req || req.type !== 'out') {
                 var label = req && req.type === 'in' ? 'تسجيل الوارد' : 'تسوية الجرد';
                 var denied = requireAdmin(label);
@@ -1048,6 +1304,102 @@
             return { ok: true, synced: synced };
         }
 
+
+        async function setDeviceName(name) {
+            var clean = String(name || '').trim();
+            if (!clean) return { ok: false, message: 'اكتب اسم الجهاز الأول' };
+            safeSetLocalStorage(deviceStorageKey('name'), clean);
+            deviceNeedsName = false;
+            if (currentDevice) {
+                currentDevice = Object.assign({}, currentDevice, { name: clean });
+                devicesMap[currentDevice.id] = currentDevice;
+                cacheCurrentDevice(activeSerial);
+            }
+            var serial = activeSerial || currentSerial();
+            var db = typeof getDb === 'function' ? getDb() : null;
+            if (serial && db && currentDevice) {
+                try {
+                    await db.collection('users').doc(serial).collection('warehouse_devices')
+                        .doc(currentDevice.id).set({ name: clean }, { merge: true });
+                } catch (e) {}
+            }
+            emitState();
+            return { ok: true };
+        }
+
+        async function setShowCostValue(show) {
+            var denied = requireAdmin('إظهار وإخفاء قيمة المخزن بالتكلفة');
+            if (denied) return denied;
+            var serial = activeSerial || currentSerial();
+            if (!serial) return { ok: false, message: 'سجّل الدخول بالسيريال الأول' };
+            var next = {
+                showCostValue: Boolean(show),
+                updatedAt: new Date().toISOString(),
+                updatedBy: 'لوحة التحكم'
+            };
+            warehouseSettings = core.normalizeWarehouseSettings(next);
+            emitState();
+            var db = typeof getDb === 'function' ? getDb() : null;
+            if (!db) return { ok: false, message: 'تعذر الحفظ — Firebase غير مهيأ' };
+            try {
+                await db.collection('users').doc(serial).collection('warehouse_settings')
+                    .doc('config').set(next, { merge: true });
+                return { ok: true, settings: warehouseSettings };
+            } catch (err) {
+                return { ok: false, message: 'تعذر حفظ الإعداد — تأكد من النت وحاول تاني' };
+            }
+        }
+
+        async function setDeviceStatus(deviceId, status) {
+            var denied = requireAdmin('موافقة الأجهزة');
+            if (denied) return denied;
+            if (['pending', 'approved', 'rejected'].indexOf(status) === -1) {
+                return { ok: false, message: 'حالة جهاز غير صحيحة' };
+            }
+            var serial = activeSerial || currentSerial();
+            var db = typeof getDb === 'function' ? getDb() : null;
+            if (!serial || !db) return { ok: false, message: 'تعذر الحفظ — تأكد من النت' };
+            var now = new Date().toISOString();
+            var patch = {
+                status: status,
+                approvedAt: status === 'approved' ? now : null,
+                approvedBy: status === 'approved' ? 'لوحة التحكم' : ''
+            };
+            try {
+                await db.collection('users').doc(serial).collection('warehouse_devices')
+                    .doc(String(deviceId)).set(patch, { merge: true });
+                if (devicesMap[deviceId]) {
+                    devicesMap[deviceId] = Object.assign({}, devicesMap[deviceId], patch);
+                    emitState();
+                }
+                return { ok: true };
+            } catch (err) {
+                return { ok: false, message: 'تعذر حفظ حالة الجهاز — حاول تاني' };
+            }
+        }
+
+        async function setDevicePermissions(deviceId, patch) {
+            var denied = requireAdmin('صلاحيات الأجهزة');
+            if (denied) return denied;
+            var serial = activeSerial || currentSerial();
+            var db = typeof getDb === 'function' ? getDb() : null;
+            if (!serial || !db) return { ok: false, message: 'تعذر الحفظ — تأكد من النت' };
+            var existing = devicesMap[deviceId];
+            var permissions = core.sanitizeDevicePermissions(Object.assign(
+                {}, existing ? existing.permissions : {}, patch || {}));
+            try {
+                await db.collection('users').doc(serial).collection('warehouse_devices')
+                    .doc(String(deviceId)).set({ permissions: permissions }, { merge: true });
+                if (existing) {
+                    devicesMap[deviceId] = Object.assign({}, existing, { permissions: permissions });
+                    emitState();
+                }
+                return { ok: true, permissions: permissions };
+            } catch (err) {
+                return { ok: false, message: 'تعذر حفظ الصلاحيات — حاول تاني' };
+            }
+        }
+
         function getLastActor() {
             return localStorage.getItem(ACTOR_KEY) || '';
         }
@@ -1069,6 +1421,10 @@
             addPhoto: addPhoto,
             deletePhoto: deletePhoto,
             getLastActor: getLastActor,
+            setDeviceName: setDeviceName,
+            setShowCostValue: setShowCostValue,
+            setDeviceStatus: setDeviceStatus,
+            setDevicePermissions: setDevicePermissions,
             compressImageFile: compressImageFile
         };
     }

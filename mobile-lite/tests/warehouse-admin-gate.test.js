@@ -164,7 +164,18 @@ function createMockDbWithSerial(validSerial) {
         const uEls = {};
         let bodyHtml = '';
         let overlayMounted = false;
-        const uLs = new Map([['app_auth_serial', 'OWNER-123']]);
+        const appType = scriptRelPath.includes('desktop') ? 'desktop' : 'mobile';
+        const deviceId = 'wh_device_test_' + appType;
+        const uLs = new Map([
+            ['app_auth_serial', 'OWNER-123'],
+            ['bayan_warehouse_v1_device_' + appType + '_id', deviceId],
+            ['bayan_warehouse_v1_device_' + appType + '_name', 'جهاز تجريبي'],
+            ['bayan_warehouse_v1_OWNER-123_device', JSON.stringify({
+                id: deviceId, name: 'جهاز تجريبي', appType, status: 'approved',
+                permissions: { viewCostValue: true, withdraw: true },
+                firstSeenAt: '2026-12-23T10:00:00.000Z', lastSeenAt: '2026-12-23T10:00:00.000Z'
+            })]
+        ]);
         const uDoc = {
             getElementById(id) {
                 if (id === 'desktop-warehouse-workspace' && !overlayMounted) return null;
@@ -183,7 +194,7 @@ function createMockDbWithSerial(validSerial) {
             }
         };
         const uCtx = {
-            console, Date, Math, JSON, Number, String, Boolean, Array, Object, RegExp, Promise, setTimeout, clearTimeout,
+            console, Date, Math, JSON, Number, String, Boolean, Array, Object, RegExp, Promise, setTimeout, clearTimeout, setInterval, clearInterval,
             document: uDoc, navigator: { onLine: false },
             localStorage: { getItem: k => uLs.has(k) ? uLs.get(k) : null, setItem: (k, v) => uLs.set(k, String(v)), removeItem: k => uLs.delete(k) },
             showToast() {}, scrollTo() {}, addEventListener() {},

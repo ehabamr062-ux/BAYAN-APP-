@@ -1,5 +1,5 @@
 // ============================================================
-//  Bayan Mobile Lite - Ultra-Fast Service Worker (v1.0.12)
+//  Bayan Mobile Lite - Ultra-Fast Service Worker (v1.0.13)
 //  Auto-Update & Resilient Cloud Sync Engine + «مخزني» 🚀
 // ============================================================
 

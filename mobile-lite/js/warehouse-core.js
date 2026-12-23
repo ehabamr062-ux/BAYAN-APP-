@@ -760,6 +760,78 @@
         return '﻿' + head.join(',') + '\n' + rows.join('\n');
     }
 
+
+    // ---- Warehouse privacy settings & device permissions (pure logic) ----
+    var DEVICE_STATUSES = ['pending', 'approved', 'rejected'];
+    var DEVICE_ONLINE_WINDOW_MS = 2 * 60 * 1000;
+
+    function normalizeWarehouseSettings(raw) {
+        var s = raw && typeof raw === 'object' ? raw : {};
+        return {
+            // Default visible: hiding is an explicit owner choice, never a
+            // surprise change for existing devices.
+            showCostValue: s.showCostValue !== false,
+            updatedAt: s.updatedAt || null,
+            updatedBy: String(s.updatedBy || '')
+        };
+    }
+
+    function sanitizeDevicePermissions(raw) {
+        var p = raw && typeof raw === 'object' ? raw : {};
+        return {
+            viewCostValue: p.viewCostValue !== false,
+            withdraw: p.withdraw !== false
+        };
+    }
+
+    function sanitizeWarehouseDevice(raw, now) {
+        var d = raw && typeof raw === 'object' ? raw : {};
+        var appType = ['admin', 'mobile', 'desktop'].indexOf(d.appType) !== -1 ? d.appType : 'mobile';
+        var status = DEVICE_STATUSES.indexOf(d.status) !== -1 ? d.status : 'pending';
+        if (appType === 'admin') status = 'approved';
+        var ts = isoNow(now);
+        return {
+            id: String(d.id || ''),
+            name: String(d.name || '').trim(),
+            appType: appType,
+            status: status,
+            permissions: sanitizeDevicePermissions(d.permissions),
+            firstSeenAt: d.firstSeenAt || ts,
+            lastSeenAt: d.lastSeenAt || ts,
+            approvedAt: d.approvedAt || null,
+            approvedBy: String(d.approvedBy || '')
+        };
+    }
+
+    function isDeviceOnline(device, nowMs) {
+        if (!device || !device.lastSeenAt) return false;
+        var seen = parseTimestampMs(device.lastSeenAt);
+        if (!seen) return false;
+        var now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+        return now - seen >= 0 && now - seen < DEVICE_ONLINE_WINDOW_MS;
+    }
+
+    // Effective cost-value visibility: the global owner switch wins over
+    // everything; a per-device permission can only hide it further.
+    function canViewCostValue(settings, device) {
+        if (!normalizeWarehouseSettings(settings).showCostValue) return false;
+        if (!device) return true;
+        return sanitizeDevicePermissions(device.permissions).viewCostValue;
+    }
+
+    function canDeviceWithdraw(device) {
+        if (!device) return false;
+        if (device.appType === 'admin') return true;
+        if (device.status !== 'approved') return false;
+        return sanitizeDevicePermissions(device.permissions).withdraw;
+    }
+
+    function deviceAccessState(device) {
+        if (!device) return 'unknown';
+        if (device.appType === 'admin') return 'approved';
+        return DEVICE_STATUSES.indexOf(device.status) !== -1 ? device.status : 'pending';
+    }
+
     var api = {
         DEFAULT_MIN_STOCK: DEFAULT_MIN_STOCK,
         toAsciiDigits: toAsciiDigits,
@@ -785,7 +857,15 @@
         findItemByNormalizedName: findItemByNormalizedName,
         parseQuickCsv: parseQuickCsv,
         itemsToCsv: itemsToCsv,
-        movementsToCsv: movementsToCsv
+        movementsToCsv: movementsToCsv,
+        DEVICE_ONLINE_WINDOW_MS: DEVICE_ONLINE_WINDOW_MS,
+        normalizeWarehouseSettings: normalizeWarehouseSettings,
+        sanitizeDevicePermissions: sanitizeDevicePermissions,
+        sanitizeWarehouseDevice: sanitizeWarehouseDevice,
+        isDeviceOnline: isDeviceOnline,
+        canViewCostValue: canViewCostValue,
+        canDeviceWithdraw: canDeviceWithdraw,
+        deviceAccessState: deviceAccessState
     };
 
     if (typeof module !== 'undefined' && module.exports) {

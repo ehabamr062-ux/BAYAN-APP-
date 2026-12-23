@@ -276,4 +276,41 @@ check('parses Egyptian Arabic quick stock phrase correctly', () => {
     assert.strictEqual(parsed2.unit, 'كرتونة');
 });
 
+
+// ------------------------------------------------------------
+// 8. Cost-value privacy settings & device permissions
+// ------------------------------------------------------------
+check('cost value defaults visible and global hide wins over device permission', () => {
+    assert.strictEqual(wh.normalizeWarehouseSettings(null).showCostValue, true);
+    assert.strictEqual(wh.normalizeWarehouseSettings({}).showCostValue, true);
+    assert.strictEqual(wh.normalizeWarehouseSettings({ showCostValue: false }).showCostValue, false);
+    const device = wh.sanitizeWarehouseDevice({ id: 'd1', appType: 'mobile', status: 'approved',
+        permissions: { viewCostValue: true, withdraw: true } });
+    assert.strictEqual(wh.canViewCostValue({ showCostValue: true }, device), true);
+    assert.strictEqual(wh.canViewCostValue({ showCostValue: false }, device), false);
+    const hiddenDevice = wh.sanitizeWarehouseDevice({ id: 'd2', appType: 'mobile', status: 'approved',
+        permissions: { viewCostValue: false, withdraw: true } });
+    assert.strictEqual(wh.canViewCostValue({ showCostValue: true }, hiddenDevice), false);
+});
+
+check('device status, online window and withdraw permission', () => {
+    const now = Date.parse('2026-12-23T18:00:00.000Z');
+    const fresh = wh.sanitizeWarehouseDevice({ id: 'd1', appType: 'mobile', status: 'approved',
+        lastSeenAt: '2026-12-23T17:59:30.000Z' });
+    const stale = wh.sanitizeWarehouseDevice({ id: 'd2', appType: 'desktop', status: 'approved',
+        lastSeenAt: '2026-12-23T17:50:00.000Z' });
+    assert.strictEqual(wh.isDeviceOnline(fresh, now), true);
+    assert.strictEqual(wh.isDeviceOnline(stale, now), false);
+    assert.strictEqual(wh.canDeviceWithdraw(fresh), true);
+    const pending = wh.sanitizeWarehouseDevice({ id: 'd3', appType: 'mobile', status: 'pending' });
+    assert.strictEqual(wh.deviceAccessState(pending), 'pending');
+    assert.strictEqual(wh.canDeviceWithdraw(pending), false);
+    const blocked = wh.sanitizeWarehouseDevice({ id: 'd4', appType: 'mobile', status: 'approved',
+        permissions: { withdraw: false } });
+    assert.strictEqual(wh.canDeviceWithdraw(blocked), false);
+    const admin = wh.sanitizeWarehouseDevice({ id: 'd5', appType: 'admin', status: 'pending' });
+    assert.strictEqual(admin.status, 'approved');
+    assert.strictEqual(wh.canDeviceWithdraw(admin), true);
+});
+
 console.log(`\n${passed} warehouse tests passed`);
