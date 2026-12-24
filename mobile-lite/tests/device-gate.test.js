@@ -214,6 +214,7 @@ function cached(status, name) {
         assert.ok(overlayText.includes('البرنامج كله مقفول'));
         assert.ok(overlayText.includes('الأجهزة المتصلة'));
         assert.ok(overlayText.includes('مستني الموافقة'));
+        assert.ok(overlayText.includes('رجوع'), 'wrong-serial back button is on the gate');
 
         const input = env.document.getElementById('bayan-device-gate-name');
         assert.ok(input, 'first-time device name form is inside the whole-program gate');

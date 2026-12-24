@@ -85,6 +85,8 @@
         var overlay = null;
         var nameInput = null;
         var saveButton = null;
+        var backButton = null;
+        var confirmingBack = false;
         var signature = '';
         var open = false;
         var inerted = [];
@@ -141,6 +143,7 @@
             var list = [];
             if (nameInput) list.push(nameInput);
             if (saveButton) list.push(saveButton);
+            if (backButton) list.push(backButton);
             return list;
         }
 
@@ -191,6 +194,8 @@
             overlay = null;
             nameInput = null;
             saveButton = null;
+            backButton = null;
+            confirmingBack = false;
             signature = '';
             open = false;
             restoreInert();
@@ -249,6 +254,7 @@
             overlay.innerHTML = '';
             nameInput = null;
             saveButton = null;
+            backButton = null;
 
             var card = el('div', 'wh-app-device-gate-card');
             card.appendChild(el('div', 'wh-app-device-gate-brand', 'بيان'));
@@ -325,6 +331,46 @@
                 form.appendChild(saveButton);
                 card.appendChild(form);
             }
+
+            // Wrong-serial escape: without this the gate is a dead end.
+            // Two-step inline confirm (no browser dialog), then clear the
+            // saved serial and reload back to the serial entry screen.
+            var backBox = el('div', 'wh-app-device-gate-back-box');
+            if (!confirmingBack) {
+                backButton = el('button', 'wh-app-device-gate-back', '↩️ رجوع — دخلت سيريال غلط؟ غيّره من هنا');
+                backButton.type = 'button';
+                if (backButton.addEventListener) backButton.addEventListener('click', function () {
+                    confirmingBack = true;
+                    signature = '';
+                    render(state);
+                });
+                backBox.appendChild(backButton);
+            } else {
+                backBox.appendChild(el('div', 'wh-app-device-gate-back-text',
+                    'متأكد؟ هيتمسح السيريال الحالي من الجهاز ده وترجع لشاشة إدخال السيريال عشان تدخل الصح.'));
+                var row = el('div', 'wh-app-device-gate-back-row');
+                var yes = el('button', 'wh-app-device-gate-back-yes', 'أيوه، رجوع وتغيير السيريال');
+                yes.type = 'button';
+                backButton = yes;
+                if (yes.addEventListener) yes.addEventListener('click', function () {
+                    yes.disabled = true;
+                    if (typeof config.onBack === 'function') { config.onBack(); return; }
+                    var ls = storage();
+                    try { if (ls) ls.removeItem('app_auth_serial'); } catch (e) {}
+                    if (win.location && win.location.reload) win.location.reload();
+                });
+                var no = el('button', 'wh-app-device-gate-back-no', 'لأ، خليك هنا');
+                no.type = 'button';
+                if (no.addEventListener) no.addEventListener('click', function () {
+                    confirmingBack = false;
+                    signature = '';
+                    render(state);
+                });
+                row.appendChild(yes);
+                row.appendChild(no);
+                backBox.appendChild(row);
+            }
+            card.appendChild(backBox);
 
             overlay.appendChild(card);
             var wasOpen = open;
